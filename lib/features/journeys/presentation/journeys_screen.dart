@@ -37,6 +37,23 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
   bool _showStartJourney = false;
   bool _openedSavedJourneys = false;
 
+  /// Bottom edge for the start / saved-journeys overlays: just above the
+  /// action buttons (18 + 3 × 54 + 2 × 10) with a small gap.
+  static const double _overlayBottom = 18 + 3 * 54 + 2 * 10 + 14;
+
+  /// Room left between the status bar and [_overlayBottom].
+  double _overlayMaxHeight(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    return math.max(
+      220,
+      mq.size.height -
+          mq.padding.top -
+          mq.padding.bottom -
+          _overlayBottom -
+          110,
+    );
+  }
+
   /// A journey still recording in the background (e.g. after leaving the
   /// recording screen via a notification) — offer a way back to it.
   bool _recordingLive = false;
@@ -307,14 +324,6 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
                     ),
                   ],
                 ),
-              SimpleAttributionWidget(
-                alignment: Alignment.bottomCenter,
-                backgroundColor: const Color(0xA6000000),
-                source: const Text(
-                  'OpenStreetMap contributors',
-                  style: TextStyle(color: Colors.white70, fontSize: 8),
-                ),
-              ),
             ],
           ),
           const IgnorePointer(child: _MapAtmosphere()),
@@ -357,6 +366,23 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
                 ),
               ),
             ),
+          // Map data credit required by the OpenStreetMap licence (ODbL) —
+          // kept small and out of the way, without the library banner.
+          const Positioned(
+            left: 16,
+            bottom: 4,
+            child: IgnorePointer(
+              child: Text(
+                '© OpenStreetMap contributors',
+                style: TextStyle(
+                  color: Color(0xB3FFFFFF),
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w600,
+                  shadows: [Shadow(color: Color(0x99000000), blurRadius: 3)],
+                ),
+              ),
+            ),
+          ),
           Positioned(
             left: 14,
             bottom: 20,
@@ -407,7 +433,9 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
           Positioned(
             left: 12,
             right: 12,
-            bottom: 150,
+            // Sit above the right-hand action column (3 × 54 px buttons +
+            // gaps, from 18 px) so no button is ever covered.
+            bottom: _overlayBottom,
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 430),
               reverseDuration: const Duration(milliseconds: 280),
@@ -426,10 +454,7 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
               child: _showStartJourney
                   ? _StartJourneyOverlay(
                       key: const ValueKey('start-journey'),
-                      maxHeight: math.min(
-                        430,
-                        MediaQuery.sizeOf(context).height * .58,
-                      ),
+                      maxHeight: math.min(430, _overlayMaxHeight(context)),
                       onClose: _closeOverlays,
                       onStart: _startRecording,
                     )
@@ -437,10 +462,7 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
                   ? _SavedJourneysOverlay(
                       key: const ValueKey('saved-journeys'),
                       journeys: journeys,
-                      maxHeight: math.min(
-                        350,
-                        MediaQuery.sizeOf(context).height * .43,
-                      ),
+                      maxHeight: math.min(350, _overlayMaxHeight(context)),
                       onClose: _closeOverlays,
                       onRetry: () => ref.invalidate(journeysProvider),
                       onStart: _showJourneyStarter,
