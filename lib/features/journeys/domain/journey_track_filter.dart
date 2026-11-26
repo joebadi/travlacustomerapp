@@ -78,6 +78,7 @@ class JourneyTrackFilter {
     this.speedAccuracyCapMps = 2.5,
     this.recenterAlpha = 0.2,
     this.useStationarySpeedVeto = true,
+    this.rawSpeedMovingMps = 2.5,
   });
 
   /// Builds a filter tuned for how the selected transport mode moves.
@@ -132,6 +133,10 @@ class JourneyTrackFilter {
   /// This remains valuable for motor vehicles but is disabled for walking,
   /// where Android devices can report zero speed during genuine slow movement.
   final bool useStationarySpeedVeto;
+
+  /// Raw device speed (m/s, ~9 km/h) treated as movement when the phone gives
+  /// no speed accuracy — road modes only.
+  final double rawSpeedMovingMps;
 
   static const Distance _distance = Distance();
 
@@ -193,6 +198,15 @@ class JourneyTrackFilter {
 
     final movedFar = moved > gate;
 
+    // Many phones report speed but no speedAccuracy (0 = unknown). A raw
+    // speed clearly above a crawl, together with a real displacement, is
+    // still a strong movement signal for road modes.
+    final rawSpeedMoving =
+        useStationarySpeedVeto &&
+        !hasSpeed &&
+        p.speed >= rawSpeedMovingMps &&
+        moved >= minMoveM;
+
     final bool isMovement;
     if (speedStationary) {
       // Doppler says parked — veto positional spikes outright.
@@ -202,6 +216,8 @@ class JourneyTrackFilter {
     } else if (speedMoving && moved > minMoveM * 0.5) {
       // Clearly moving (Doppler) but a small step — e.g. a slow walk.
       isMovement = true;
+    } else if (rawSpeedMoving) {
+      isMovement = true;
     } else {
       isMovement = false;
     }
@@ -210,7 +226,13 @@ class JourneyTrackFilter {
       // Parked: road modes can gently re-centre around a resting vehicle.
       // Walking sets alpha to zero so the anchor cannot chase a slow walker;
       // displacement accumulates from the last accepted position instead.
-      if (recenterAlpha > 0) {
+      //
+      // Only fixes inside the noise core may nudge the anchor. A fix out near
+      // the gate is more likely the start of real movement — letting it drag
+      // the anchor along meant steady city-speed driving could chase the
+      // anchor forever and never register ("Waiting for movement…").
+      final looksMoving = speedMoving || p.speed >= rawSpeedMovingMps;
+      if (recenterAlpha > 0 && moved <= gate * 0.5 && !looksMoving) {
         if (acc < _anchorAccuracy) {
           _anchor = raw;
           _anchorAccuracy = acc;

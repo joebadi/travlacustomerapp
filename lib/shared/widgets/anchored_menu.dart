@@ -52,6 +52,14 @@ class _AnchoredMenuState extends State<AnchoredMenu>
   bool _open = false;
 
   @override
+  void initState() {
+    super.initState();
+    // Touch the lazy controller now: creating it for the first time inside
+    // dispose() looks up TickerMode on a deactivated element and throws.
+    _controller;
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
     super.dispose();

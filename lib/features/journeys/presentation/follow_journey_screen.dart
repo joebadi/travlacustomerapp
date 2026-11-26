@@ -15,6 +15,7 @@ import 'package:travla_customer_app/features/journeys/data/journey_repository.da
 import 'package:travla_customer_app/features/journeys/domain/journey_models.dart';
 import 'package:travla_customer_app/features/journeys/domain/trail_guide.dart';
 import 'package:travla_customer_app/features/journeys/presentation/drop_road_tag_sheet.dart';
+import 'package:travla_customer_app/features/journeys/presentation/journey_map_style.dart';
 import 'package:travla_customer_app/features/journeys/presentation/journey_vector_map.dart';
 import 'package:travla_customer_app/features/journeys/presentation/road_tag_sheet.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -32,10 +33,9 @@ class FollowJourneyScreen extends ConsumerStatefulWidget {
       _FollowJourneyScreenState();
 }
 
-class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen> {
-  // Saved-trail purple (distinct from the orange record trail).
-  static const Color _trailColor = Color(0xFF7C4DFF);
-  static const Color _meColor = Color(0xFF2F6BFF);
+class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen>
+    with SingleTickerProviderStateMixin {
+  static const Color _meColor = JourneyMapStyle.live;
 
   // Off-route trigger with hysteresis so it doesn't chatter at the boundary.
   static const double _offRouteM = 50;
@@ -44,7 +44,8 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen> {
   static const double _maxAccuracyM = 60; // ignore very noisy fixes
 
   // Road-report proximity.
-  static const double _corridorM = 60; // keep only reports on the route corridor
+  static const double _corridorM =
+      60; // keep only reports on the route corridor
   static const double _approachM = 300; // alert this far ahead of a report
   static const Distance _geo = Distance();
 
@@ -56,6 +57,21 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen> {
   List<LatLng> _trail = const [];
 
   List<NearbyRoadReport> _reports = const [];
+
+  /// Pins dropped on this journey when it was recorded (display only —
+  /// approach alerts come from the live corridor feed in [_reports]).
+  List<NearbyRoadReport> _journeyPins = const [];
+
+  // Smooth puck: glide between fixes instead of jumping.
+  late final AnimationController _glide = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..addListener(_onGlide);
+  final ValueNotifier<({LatLng point, double? bearing})?> _head = ValueNotifier(
+    null,
+  );
+  LatLng? _from, _to;
+  double? _fromBearing, _toBearing;
   final Set<String> _alertedReports = {};
 
   LatLng? _me;
@@ -78,6 +94,8 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen> {
   @override
   void dispose() {
     _sub?.cancel();
+    _glide.dispose();
+    _head.dispose();
     _tts.stop();
     WakelockPlus.disable();
     super.dispose();
@@ -95,9 +113,7 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen> {
 
   Future<void> _init() async {
     try {
-      final journey = await ref.read(
-        journeyProvider(widget.journeyId).future,
-      );
+      final journey = await ref.read(journeyProvider(widget.journeyId).future);
       final trail = journey.displayTrail
           .map((p) => LatLng(p.lat, p.lng))
           .toList(growable: false);
@@ -109,7 +125,8 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen> {
         return;
       }
       if (!await _ensurePermission()) return;
-      _trail = trail;
+      _trail = journey.isMatched ? trail : smoothTrail(trail);
+      _journeyPins = journey.roadReports;
       _guide = TrailGuide(trail);
       unawaited(_loadReports()); // best-effort; following doesn't wait on it
       _sub = Geolocator.getPositionStream(
@@ -186,7 +203,9 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen> {
       return false;
     }
     var p = await Geolocator.checkPermission();
-    if (p == LocationPermission.denied) p = await Geolocator.requestPermission();
+    if (p == LocationPermission.denied) {
+      p = await Geolocator.requestPermission();
+    }
     if (p == LocationPermission.denied ||
         p == LocationPermission.deniedForever) {
       setState(() {
@@ -226,16 +245,51 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen> {
 
     _checkRoadReports(me);
 
+    final prev = _head.value;
+    double? bearing = prev?.bearing;
+    if (pos.speed >= 1.5 && pos.heading >= 0) {
+      bearing = pos.heading;
+    } else if (prev != null && _geo.as(LengthUnit.Meter, prev.point, me) > 4) {
+      bearing = bearingBetween(prev.point, me);
+    }
+
     setState(() {
       _me = me;
       _distToTrail = g.distanceToTrailM;
     });
-    if (_autoFollow) {
-      // Recenter on the driver but keep the current zoom — opening at the
-      // whole-route fit and letting the user pinch to their preferred level,
-      // instead of slamming to a tight zoom on the first GPS fix.
-      _map.move(me, _map.camera.zoom);
+    if (prev == null) {
+      _head.value = (point: me, bearing: bearing);
+      _moveCamera(me);
+    } else {
+      _from = prev.point;
+      _fromBearing = prev.bearing ?? bearing;
+      _to = me;
+      _toBearing = bearing;
+      _glide.forward(from: 0);
     }
+  }
+
+  void _onGlide() {
+    final from = _from, to = _to;
+    if (from == null || to == null) return;
+    final t = Curves.easeOut.transform(_glide.value);
+    final point = LatLng(
+      from.latitude + (to.latitude - from.latitude) * t,
+      from.longitude + (to.longitude - from.longitude) * t,
+    );
+    final fb = _fromBearing, tb = _toBearing;
+    _head.value = (
+      point: point,
+      bearing: fb == null || tb == null ? (tb ?? fb) : lerpBearing(fb, tb, t),
+    );
+    _moveCamera(point);
+  }
+
+  /// Recenter on the driver but keep the current zoom — opening at the
+  /// whole-route fit and letting the user pinch to their preferred level,
+  /// instead of slamming to a tight zoom on the first GPS fix.
+  void _moveCamera(LatLng at) {
+    if (_autoFollow) _map.move(at, _map.camera.zoom);
   }
 
   /// Audio + haptic when approaching an ACTIVE non-directional report. Each
@@ -253,15 +307,20 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()
-            ..showSnackBar(SnackBar(
-              duration: const Duration(seconds: 6),
-              content: Text('${r.typeLabel} in ~$approx m ahead'),
-              action: SnackBarAction(
-                label: 'View',
-                onPressed: () =>
-                    showRoadTagSheet(context, report: r, onVoted: _loadReports),
+            ..showSnackBar(
+              SnackBar(
+                duration: const Duration(seconds: 6),
+                content: Text('${r.typeLabel} in ~$approx m ahead'),
+                action: SnackBarAction(
+                  label: 'View',
+                  onPressed: () => showRoadTagSheet(
+                    context,
+                    report: r,
+                    onVoted: _loadReports,
+                  ),
+                ),
               ),
-            ));
+            );
         }
       }
     }
@@ -304,13 +363,22 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.wrong_location_rounded,
-              color: AppColors.orange, size: 34),
+          const Icon(
+            Icons.wrong_location_rounded,
+            color: AppColors.orange,
+            size: 34,
+          ),
           const SizedBox(height: 12),
-          Text(message, textAlign: TextAlign.center,
-              style: const TextStyle(color: AppColors.muted)),
+          Text(
+            message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: AppColors.muted),
+          ),
           const SizedBox(height: 16),
-          FilledButton(onPressed: () => context.pop(), child: const Text('Back')),
+          FilledButton(
+            onPressed: () => context.pop(),
+            child: const Text('Back'),
+          ),
         ],
       ),
     ),
@@ -330,42 +398,49 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen> {
             interactionOptions: const InteractionOptions(
               flags: InteractiveFlag.all,
             ),
-            // Any manual gesture pauses auto-follow until "recenter".
-            onPointerDown: (_, _) {
-              if (_autoFollow) setState(() => _autoFollow = false);
+            // A drag / pinch / rotate pauses auto-follow until "recenter"
+            // (a tap on a pin doesn't).
+            onPositionChanged: (_, hasGesture) {
+              if (hasGesture && _autoFollow) {
+                setState(() => _autoFollow = false);
+              }
             },
           ),
           children: [
             // Self-hosted Nigeria vector basemap (see journey_vector_map).
             travlaVectorTileLayer(offlineJourneyId: widget.journeyId),
-            PolylineLayer(
-              polylines: [
-                Polyline(points: _trail, strokeWidth: 6, color: _trailColor),
-              ],
-            ),
-            if (_reports.isNotEmpty)
-              MarkerLayer(markers: [for (final r in _reports) _reportMarker(r)]),
+            PolylineLayer(polylines: trailPolylines(_trail, width: 6)),
             MarkerLayer(
               markers: [
-                _pin(_trail.first, AppColors.forest700),
-                _pin(_trail.last, AppColors.danger),
-                if (_me != null)
-                  Marker(
-                    point: _me!,
-                    width: 26,
-                    height: 26,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: _offRoute ? AppColors.danger : _meColor,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 3.5),
-                        boxShadow: const [
-                          BoxShadow(color: Color(0x55000000), blurRadius: 8),
-                        ],
-                      ),
-                    ),
-                  ),
+                journeyEndpointMarker(_trail.first, start: true),
+                journeyEndpointMarker(_trail.last, start: false),
               ],
+            ),
+            if (_reports.isNotEmpty || _journeyPins.isNotEmpty)
+              MarkerLayer(
+                markers: [
+                  for (final r in _reports) _reportMarker(r),
+                  for (final r in _journeyPins)
+                    if (!_reports.any((n) => n.id == r.id)) _reportMarker(r),
+                ],
+              ),
+            ValueListenableBuilder(
+              valueListenable: _head,
+              builder: (context, head, _) => head == null
+                  ? const SizedBox.shrink()
+                  : MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: head.point,
+                          width: 32,
+                          height: 32,
+                          child: LivePuck(
+                            bearing: head.bearing,
+                            color: _offRoute ? AppColors.danger : _meColor,
+                          ),
+                        ),
+                      ],
+                    ),
             ),
           ],
         ),
@@ -479,45 +554,8 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen> {
     );
   }
 
-  Marker _reportMarker(NearbyRoadReport r) {
-    // Directional restrictions are advisory (grey-blue); conditions/hazards
-    // are amber — the ones that also trigger an approach alert.
-    final color = r.isDirectional ? const Color(0xFF6B7A99) : AppColors.orange;
-    return Marker(
-      point: LatLng(r.latitude, r.longitude),
-      width: 30,
-      height: 30,
-      child: GestureDetector(
-        onTap: () => showRoadTagSheet(context, report: r, onVoted: _loadReports),
-        child: Container(
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.white, width: 2.5),
-            boxShadow: const [BoxShadow(color: Color(0x44000000), blurRadius: 5)],
-          ),
-          child: Icon(
-            r.isDirectional
-                ? Icons.do_not_disturb_on_outlined
-                : Icons.warning_amber_rounded,
-            color: Colors.white,
-            size: 16,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Marker _pin(LatLng at, Color color) => Marker(
-    point: at,
-    width: 18,
-    height: 18,
-    child: Container(
-      decoration: BoxDecoration(
-        color: color,
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 3),
-      ),
-    ),
+  Marker _reportMarker(NearbyRoadReport r) => roadPinMarker(
+    r,
+    onTap: () => showRoadTagSheet(context, report: r, onVoted: _loadReports),
   );
 }

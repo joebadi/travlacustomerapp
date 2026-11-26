@@ -11,11 +11,15 @@ import 'package:travla_customer_app/features/journeys/domain/journey_models.dart
 
 /// Bottom sheet to drop a road-report tag at [position] while recording or
 /// following — pick a type, add a note, and optionally attach a photo, a voice
-/// note, or a short video. Calls [onDone] after a successful submit.
+/// note, or a short video. Calls [onDone] after a successful submit, and
+/// [onDropped] with the created pin so the map can show it straight away.
+/// Pass [journeyId] while recording so the pin is saved with that journey.
 Future<void> showDropRoadTagSheet(
   BuildContext context, {
   required LatLng position,
+  String? journeyId,
   VoidCallback? onDone,
+  ValueChanged<NearbyRoadReport>? onDropped,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -25,15 +29,27 @@ Future<void> showDropRoadTagSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
-    builder: (_) => _DropRoadTagSheet(position: position, onDone: onDone),
+    builder: (_) => _DropRoadTagSheet(
+      position: position,
+      journeyId: journeyId,
+      onDone: onDone,
+      onDropped: onDropped,
+    ),
   );
 }
 
 class _DropRoadTagSheet extends ConsumerStatefulWidget {
-  const _DropRoadTagSheet({required this.position, this.onDone});
+  const _DropRoadTagSheet({
+    required this.position,
+    this.journeyId,
+    this.onDone,
+    this.onDropped,
+  });
 
   final LatLng position;
+  final String? journeyId;
   final VoidCallback? onDone;
+  final ValueChanged<NearbyRoadReport>? onDropped;
 
   @override
   ConsumerState<_DropRoadTagSheet> createState() => _DropRoadTagSheetState();
@@ -85,13 +101,17 @@ class _DropRoadTagSheetState extends ConsumerState<_DropRoadTagSheet> {
       return;
     }
     if (!await _recorder.hasPermission()) {
-      setState(() => _error = 'Microphone permission is needed to record audio.');
+      setState(
+        () => _error = 'Microphone permission is needed to record audio.',
+      );
       return;
     }
     final dir = await getTemporaryDirectory();
-    final path =
-        '${dir.path}/tag_${DateTime.now().millisecondsSinceEpoch}.m4a';
-    await _recorder.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: path);
+    final path = '${dir.path}/tag_${DateTime.now().millisecondsSinceEpoch}.m4a';
+    await _recorder.start(
+      const RecordConfig(encoder: AudioEncoder.aacLc),
+      path: path,
+    );
     setState(() {
       _recordingAudio = true;
       _error = null;
@@ -110,8 +130,11 @@ class _DropRoadTagSheetState extends ConsumerState<_DropRoadTagSheet> {
       _error = null;
     });
     try {
-      await ref.read(journeyRepositoryProvider).createRoadReport(
+      final pin = await ref
+          .read(journeyRepositoryProvider)
+          .createRoadReport(
             type: type,
+            journeyId: widget.journeyId,
             latitude: widget.position.latitude,
             longitude: widget.position.longitude,
             description: _noteCtrl.text.trim(),
@@ -120,11 +143,17 @@ class _DropRoadTagSheetState extends ConsumerState<_DropRoadTagSheet> {
             videoPath: _videoPath,
           );
       if (mounted) {
+        // Grab the messenger before popping — this sheet's context is gone
+        // once it closes.
+        final messenger = ScaffoldMessenger.of(context);
         Navigator.of(context).pop();
+        if (pin != null) widget.onDropped?.call(pin);
         widget.onDone?.call();
-        ScaffoldMessenger.of(context)
+        messenger
           ..hideCurrentSnackBar()
-          ..showSnackBar(const SnackBar(content: Text('Tag dropped. Thank you!')));
+          ..showSnackBar(
+            const SnackBar(content: Text('Tag dropped. Thank you!')),
+          );
       }
     } on ApiFailure catch (f) {
       setState(() => _error = f.message);
@@ -150,8 +179,10 @@ class _DropRoadTagSheetState extends ConsumerState<_DropRoadTagSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Drop a road tag',
-                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
+              const Text(
+                'Drop a road tag',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
+              ),
               const SizedBox(height: 2),
               const Text(
                 'Pinned at your current spot for anyone following this route.',
@@ -163,8 +194,10 @@ class _DropRoadTagSheetState extends ConsumerState<_DropRoadTagSheet> {
                   padding: EdgeInsets.symmetric(vertical: 12),
                   child: Center(child: CircularProgressIndicator()),
                 ),
-                error: (_, _) => const Text('Tag types could not be loaded.',
-                    style: TextStyle(color: AppColors.danger, fontSize: 12.5)),
+                error: (_, _) => const Text(
+                  'Tag types could not be loaded.',
+                  style: TextStyle(color: AppColors.danger, fontSize: 12.5),
+                ),
                 data: (types) => DropdownButtonFormField<String>(
                   initialValue: _type,
                   isExpanded: true,
@@ -189,7 +222,9 @@ class _DropRoadTagSheetState extends ConsumerState<_DropRoadTagSheet> {
               Row(
                 children: [
                   _mediaButton(
-                    icon: _photoPath != null ? Icons.check_circle_rounded : Icons.photo_camera_outlined,
+                    icon: _photoPath != null
+                        ? Icons.check_circle_rounded
+                        : Icons.photo_camera_outlined,
                     label: 'Photo',
                     active: _photoPath != null,
                     onTap: _busy ? null : _pickPhoto,
@@ -198,14 +233,18 @@ class _DropRoadTagSheetState extends ConsumerState<_DropRoadTagSheet> {
                   _mediaButton(
                     icon: _recordingAudio
                         ? Icons.stop_circle_rounded
-                        : (_audioPath != null ? Icons.check_circle_rounded : Icons.mic_none_rounded),
+                        : (_audioPath != null
+                              ? Icons.check_circle_rounded
+                              : Icons.mic_none_rounded),
                     label: _recordingAudio ? 'Stop' : 'Audio',
                     active: _audioPath != null || _recordingAudio,
                     onTap: _busy ? null : _toggleAudio,
                   ),
                   const SizedBox(width: 8),
                   _mediaButton(
-                    icon: _videoPath != null ? Icons.check_circle_rounded : Icons.videocam_outlined,
+                    icon: _videoPath != null
+                        ? Icons.check_circle_rounded
+                        : Icons.videocam_outlined,
                     label: 'Video',
                     active: _videoPath != null,
                     onTap: _busy ? null : _pickVideo,
@@ -214,8 +253,13 @@ class _DropRoadTagSheetState extends ConsumerState<_DropRoadTagSheet> {
               ),
               if (_error != null) ...[
                 const SizedBox(height: 12),
-                Text(_error!,
-                    style: const TextStyle(color: AppColors.danger, fontSize: 12.5)),
+                Text(
+                  _error!,
+                  style: const TextStyle(
+                    color: AppColors.danger,
+                    fontSize: 12.5,
+                  ),
+                ),
               ],
               const SizedBox(height: 16),
               FilledButton(
@@ -245,7 +289,9 @@ class _DropRoadTagSheetState extends ConsumerState<_DropRoadTagSheet> {
         style: OutlinedButton.styleFrom(
           minimumSize: const Size.fromHeight(48),
           foregroundColor: active ? AppColors.forest700 : AppColors.ink,
-          side: BorderSide(color: active ? AppColors.forest700 : AppColors.border),
+          side: BorderSide(
+            color: active ? AppColors.forest700 : AppColors.border,
+          ),
         ),
         icon: Icon(icon, size: 18),
         label: Text(label, style: const TextStyle(fontSize: 12.5)),

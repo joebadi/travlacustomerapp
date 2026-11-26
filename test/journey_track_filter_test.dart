@@ -127,6 +127,49 @@ void main() {
       expect(distance, closeTo(300, 15)); // 20 × 15 m ≈ 300 m
     });
 
+    test(
+      'slow city driving on a phone without speed accuracy still records',
+      () {
+        // Typical budget phone in traffic: ~15 m accuracy, speed reported but
+        // speedAccuracy unknown (0), ~18 km/h. The anchor used to chase each
+        // fix while "holding", so the gate was never crossed.
+        final f = JourneyTrackFilter();
+        var t = DateTime(2026, 1, 1, 8);
+        f.add(_fix(_base, accuracy: 15, speedAccuracy: 0, t: t));
+        var moves = 0;
+        var distance = 0.0;
+        for (var i = 1; i <= 60; i++) {
+          t = t.add(const Duration(seconds: 1));
+          final at = _geo.offset(_base, 5.0 * i, 90); // 5 m/s east
+          final s = f.add(
+            _fix(at, accuracy: 15, speed: 5, speedAccuracy: 0, t: t),
+          );
+          if (s.decision == TrackDecision.moved) {
+            moves++;
+            distance += s.movedMeters;
+          }
+        }
+        expect(moves, greaterThan(10));
+        expect(distance, greaterThan(250)); // ~300 m driven
+      },
+    );
+
+    test('slow movement with no speed at all escapes via displacement', () {
+      final f = JourneyTrackFilter();
+      var t = DateTime(2026, 1, 1, 8);
+      f.add(_fix(_base, accuracy: 12, speedAccuracy: 0, t: t));
+      var moves = 0;
+      for (var i = 1; i <= 60; i++) {
+        t = t.add(const Duration(seconds: 1));
+        final at = _geo.offset(_base, 3.0 * i, 0);
+        final s = f.add(
+          _fix(at, accuracy: 12, speed: -1, speedAccuracy: 0, t: t),
+        );
+        if (s.decision == TrackDecision.moved) moves++;
+      }
+      expect(moves, greaterThan(3));
+    });
+
     test('rejects physically impossible teleports', () {
       final f = JourneyTrackFilter();
       var t = DateTime(2026, 1, 1, 8);

@@ -11,6 +11,8 @@ import 'package:travla_customer_app/core/network/api_failure.dart';
 import 'package:travla_customer_app/features/journeys/data/journey_repository.dart';
 import 'package:travla_customer_app/features/journeys/data/offline_tiles.dart';
 import 'package:travla_customer_app/features/journeys/domain/journey_models.dart';
+import 'package:travla_customer_app/features/journeys/presentation/journey_map_style.dart';
+import 'package:travla_customer_app/features/journeys/presentation/road_tag_sheet.dart';
 
 class JourneyDetailScreen extends ConsumerWidget {
   const JourneyDetailScreen({super.key, required this.journeyId});
@@ -24,7 +26,10 @@ class JourneyDetailScreen extends ConsumerWidget {
         title: const Text('Delete this journey?'),
         content: const Text('This permanently removes the saved trail.'),
         actions: [
-          TextButton(onPressed: () => Navigator.of(c).pop(false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.of(c).pop(false),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
             onPressed: () => Navigator.of(c).pop(true),
@@ -62,12 +67,16 @@ class JourneyDetailScreen extends ConsumerWidget {
 
   Future<void> _import(BuildContext context, WidgetRef ref) async {
     try {
-      final copy = await ref.read(journeyRepositoryProvider).importJourney(journeyId);
+      final copy = await ref
+          .read(journeyRepositoryProvider)
+          .importJourney(journeyId);
       ref.invalidate(journeysProvider);
       if (!context.mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('Saved to your journeys.')));
+        ..showSnackBar(
+          const SnackBar(content: Text('Saved to your journeys.')),
+        );
       context.pushReplacement('/journeys/${copy.id}');
     } on ApiFailure catch (f) {
       if (context.mounted) {
@@ -108,14 +117,20 @@ class JourneyDetailScreen extends ConsumerWidget {
         error: (error, _) => Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
-            child: Text(error is ApiFailure ? error.message : 'This journey could not be loaded.', textAlign: TextAlign.center),
+            child: Text(
+              error is ApiFailure
+                  ? error.message
+                  : 'This journey could not be loaded.',
+              textAlign: TextAlign.center,
+            ),
           ),
         ),
         data: (journey) {
           // Prefer the road-snapped path when available; fall back to the raw
           // recorded trail otherwise.
-          final points =
-              journey.displayTrail.map((p) => LatLng(p.lat, p.lng)).toList();
+          final points = journey.displayTrail
+              .map((p) => LatLng(p.lat, p.lng))
+              .toList();
           return Column(
             children: [
               Expanded(
@@ -138,11 +153,35 @@ class JourneyDetailScreen extends ConsumerWidget {
                         ),
                         children: [
                           travlaVectorTileLayer(),
-                          PolylineLayer(polylines: [Polyline(points: points, strokeWidth: 5, color: AppColors.orange)]),
-                          MarkerLayer(markers: [
-                            _pin(points.first, AppColors.forest700),
-                            _pin(points.last, AppColors.danger),
-                          ]),
+                          PolylineLayer(
+                            polylines: trailPolylines(
+                              // Raw GPS gets its corners rounded for display;
+                              // a road-snapped path already follows the road.
+                              journey.isMatched ? points : smoothTrail(points),
+                            ),
+                          ),
+                          MarkerLayer(
+                            markers: [
+                              journeyEndpointMarker(points.first, start: true),
+                              journeyEndpointMarker(points.last, start: false),
+                            ],
+                          ),
+                          if (journey.roadReports.isNotEmpty)
+                            MarkerLayer(
+                              markers: [
+                                for (final pin in journey.roadReports)
+                                  roadPinMarker(
+                                    pin,
+                                    onTap: () => showRoadTagSheet(
+                                      context,
+                                      report: pin,
+                                      onVoted: () => ref.invalidate(
+                                        journeyProvider(journeyId),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
                         ],
                       ),
               ),
@@ -167,32 +206,56 @@ class JourneyDetailScreen extends ConsumerWidget {
                             journey.vehiclePlate,
                             if (journey.isMatched) 'Snapped to road',
                           ].where((s) => s != null).join(' · '),
-                          style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
+                          style: const TextStyle(
+                            color: AppColors.muted,
+                            fontSize: 12.5,
+                          ),
                         ),
                       ),
                     Row(
                       children: [
-                        _stat('${journey.distanceKm.toStringAsFixed(2)} km', 'Distance'),
+                        _stat(
+                          '${journey.distanceKm.toStringAsFixed(2)} km',
+                          'Distance',
+                        ),
                         _stat(journey.durationLabel, 'Duration'),
-                        _stat('${journey.pointCount}', 'Points'),
+                        _stat(
+                          '${journey.roadReports.length}',
+                          journey.roadReports.length == 1
+                              ? 'Pin dropped'
+                              : 'Pins dropped',
+                        ),
                       ],
                     ),
-                    if (journey.description != null && journey.description!.isNotEmpty) ...[
+                    if (journey.description != null &&
+                        journey.description!.isNotEmpty) ...[
                       const SizedBox(height: 12),
-                      Text(journey.description!, style: const TextStyle(color: AppColors.ink, height: 1.4)),
+                      Text(
+                        journey.description!,
+                        style: const TextStyle(
+                          color: AppColors.ink,
+                          height: 1.4,
+                        ),
+                      ),
                     ],
                     if (!journey.isMine)
                       Padding(
                         padding: const EdgeInsets.only(top: 12),
                         child: Row(
                           children: [
-                            const Icon(Icons.visibility_off_outlined,
-                                size: 14, color: AppColors.muted),
+                            const Icon(
+                              Icons.visibility_off_outlined,
+                              size: 14,
+                              color: AppColors.muted,
+                            ),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
                                 'Shared journey — start and end are hidden for privacy.',
-                                style: TextStyle(color: AppColors.muted, fontSize: 11.5),
+                                style: TextStyle(
+                                  color: AppColors.muted,
+                                  fontSize: 11.5,
+                                ),
                               ),
                             ),
                           ],
@@ -203,7 +266,8 @@ class JourneyDetailScreen extends ConsumerWidget {
                       _HealthBanner(journeyId: journeyId),
                       const SizedBox(height: 16),
                       FilledButton.icon(
-                        onPressed: () => context.push('/journeys/$journeyId/follow'),
+                        onPressed: () =>
+                            context.push('/journeys/$journeyId/follow'),
                         style: FilledButton.styleFrom(
                           minimumSize: const Size.fromHeight(52),
                           backgroundColor: AppColors.forest700,
@@ -237,24 +301,25 @@ class JourneyDetailScreen extends ConsumerWidget {
     );
   }
 
-  Marker _pin(LatLng at, Color color) => Marker(
-        point: at,
-        width: 20,
-        height: 20,
-        child: Container(
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 3)),
-        ),
-      );
-
   Widget _stat(String value, String label) => Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(value, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: AppColors.ink)),
-            Text(label, style: const TextStyle(color: AppColors.muted, fontSize: 11)),
-          ],
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          value,
+          style: const TextStyle(
+            fontWeight: FontWeight.w900,
+            fontSize: 18,
+            color: AppColors.ink,
+          ),
         ),
-      );
+        Text(
+          label,
+          style: const TextStyle(color: AppColors.muted, fontSize: 11),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Visibility + share-link control for a journey the signed-in user owns.
@@ -307,13 +372,19 @@ class _ShareSheetState extends ConsumerState<_ShareSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Share journey',
-                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
+            const Text(
+              'Share journey',
+              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
+            ),
             const SizedBox(height: 2),
             const Text(
               'Anyone you share with sees the route, but never your exact start '
               'and end — the first and last stretch stays private.',
-              style: TextStyle(color: AppColors.muted, fontSize: 12, height: 1.35),
+              style: TextStyle(
+                color: AppColors.muted,
+                fontSize: 12,
+                height: 1.35,
+              ),
             ),
             const SizedBox(height: 14),
             _option(
@@ -321,32 +392,41 @@ class _ShareSheetState extends ConsumerState<_ShareSheet> {
               icon: Icons.lock_outline_rounded,
               title: 'Private',
               subtitle: 'Only you can see this journey.',
-              onTap: _busy ? null : () => _run(() async {
-                await _repo.setVisibility(widget.journeyId, 'PRIVATE');
-              }),
+              onTap: _busy
+                  ? null
+                  : () => _run(() async {
+                      await _repo.setVisibility(widget.journeyId, 'PRIVATE');
+                    }),
             ),
             _option(
               selected: visibility == 'LINK',
               icon: Icons.link_rounded,
               title: 'Anyone with the link',
               subtitle: 'Share a private link that you can revoke anytime.',
-              onTap: _busy ? null : () => _run(() async {
-                await _repo.share(widget.journeyId);
-              }),
+              onTap: _busy
+                  ? null
+                  : () => _run(() async {
+                      await _repo.share(widget.journeyId);
+                    }),
             ),
             _option(
               selected: visibility == 'PUBLIC',
               icon: Icons.public_rounded,
               title: 'Public',
               subtitle: 'Discoverable by anyone in Travla.',
-              onTap: _busy ? null : () => _run(() async {
-                await _repo.setVisibility(widget.journeyId, 'PUBLIC');
-              }),
+              onTap: _busy
+                  ? null
+                  : () => _run(() async {
+                      await _repo.setVisibility(widget.journeyId, 'PUBLIC');
+                    }),
             ),
             if ((journey?.isShared ?? false) && url != null) ...[
               const SizedBox(height: 14),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 12,
+                ),
                 decoration: BoxDecoration(
                   color: AppColors.canvas,
                   borderRadius: BorderRadius.circular(12),
@@ -355,10 +435,15 @@ class _ShareSheetState extends ConsumerState<_ShareSheet> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Text(url,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12.5, color: AppColors.ink)),
+                      child: Text(
+                        url,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.ink,
+                        ),
+                      ),
                     ),
                     IconButton(
                       tooltip: 'Copy',
@@ -367,7 +452,9 @@ class _ShareSheetState extends ConsumerState<_ShareSheet> {
                         Clipboard.setData(ClipboardData(text: url));
                         ScaffoldMessenger.of(context)
                           ..hideCurrentSnackBar()
-                          ..showSnackBar(const SnackBar(content: Text('Link copied.')));
+                          ..showSnackBar(
+                            const SnackBar(content: Text('Link copied.')),
+                          );
                       },
                       icon: const Icon(Icons.copy_rounded, size: 18),
                     ),
@@ -376,13 +463,19 @@ class _ShareSheetState extends ConsumerState<_ShareSheet> {
               ),
               if (visibility == 'LINK') ...[
                 const SizedBox(height: 10),
-                const Text('Link expiry',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                const Text(
+                  'Link expiry',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                ),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 8,
                   children: [
-                    _expiryChip('No expiry', null, journey?.shareExpiresAt == null),
+                    _expiryChip(
+                      'No expiry',
+                      null,
+                      journey?.shareExpiresAt == null,
+                    ),
                     _expiryChip('7 days', 7, false),
                     _expiryChip('30 days', 30, false),
                   ],
@@ -393,7 +486,11 @@ class _ShareSheetState extends ConsumerState<_ShareSheet> {
                 onPressed: _busy
                     ? null
                     : () => SharePlus.instance.share(
-                        ShareParams(text: url, subject: journey?.title ?? 'Travla journey')),
+                        ShareParams(
+                          text: url,
+                          subject: journey?.title ?? 'Travla journey',
+                        ),
+                      ),
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(50),
                   backgroundColor: AppColors.forest700,
@@ -406,7 +503,10 @@ class _ShareSheetState extends ConsumerState<_ShareSheet> {
               const SizedBox(height: 12),
               const Center(
                 child: SizedBox(
-                    width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
               ),
             ],
           ],
@@ -419,9 +519,11 @@ class _ShareSheetState extends ConsumerState<_ShareSheet> {
     return ChoiceChip(
       label: Text(label),
       selected: selected,
-      onSelected: _busy ? null : (_) => _run(() async {
-        await _repo.share(widget.journeyId, expiresInDays: days);
-      }),
+      onSelected: _busy
+          ? null
+          : (_) => _run(() async {
+              await _repo.share(widget.journeyId, expiresInDays: days);
+            }),
     );
   }
 
@@ -448,24 +550,40 @@ class _ShareSheetState extends ConsumerState<_ShareSheet> {
         ),
         child: Row(
           children: [
-            Icon(icon, color: selected ? AppColors.forest700 : AppColors.muted, size: 22),
+            Icon(
+              icon,
+              color: selected ? AppColors.forest700 : AppColors.muted,
+              size: 22,
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title,
-                      style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13.5,
-                          color: selected ? AppColors.forest700 : AppColors.ink)),
-                  Text(subtitle,
-                      style: const TextStyle(color: AppColors.muted, fontSize: 11.5)),
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13.5,
+                      color: selected ? AppColors.forest700 : AppColors.ink,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 11.5,
+                    ),
+                  ),
                 ],
               ),
             ),
             if (selected)
-              const Icon(Icons.check_circle_rounded, color: AppColors.forest700, size: 20),
+              const Icon(
+                Icons.check_circle_rounded,
+                color: AppColors.forest700,
+                size: 20,
+              ),
           ],
         ),
       ),
@@ -527,7 +645,9 @@ class _OfflineButtonState extends State<_OfflineButton> {
     if (mounted) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('Map saved for offline use.')));
+        ..showSnackBar(
+          const SnackBar(content: Text('Map saved for offline use.')),
+        );
     }
   }
 
@@ -539,7 +659,9 @@ class _OfflineButtonState extends State<_OfflineButton> {
   String get _sizeLabel {
     if (_bytes <= 0) return '';
     final mb = _bytes / (1024 * 1024);
-    return mb >= 1 ? '${mb.toStringAsFixed(1)} MB' : '${(_bytes / 1024).round()} KB';
+    return mb >= 1
+        ? '${mb.toStringAsFixed(1)} MB'
+        : '${(_bytes / 1024).round()} KB';
   }
 
   @override
@@ -552,10 +674,16 @@ class _OfflineButtonState extends State<_OfflineButton> {
         children: [
           Row(
             children: [
-              const Icon(Icons.downloading_rounded, size: 16, color: AppColors.forest700),
+              const Icon(
+                Icons.downloading_rounded,
+                size: 16,
+                color: AppColors.forest700,
+              ),
               const SizedBox(width: 8),
-              Text('Saving map… ${((_progress ?? 0) * 100).round()}%',
-                  style: const TextStyle(fontSize: 12.5, color: AppColors.muted)),
+              Text(
+                'Saving map… ${((_progress ?? 0) * 100).round()}%',
+                style: const TextStyle(fontSize: 12.5, color: AppColors.muted),
+              ),
             ],
           ),
           const SizedBox(height: 8),
@@ -570,11 +698,21 @@ class _OfflineButtonState extends State<_OfflineButton> {
     if (_downloaded) {
       return Row(
         children: [
-          const Icon(Icons.offline_pin_rounded, size: 18, color: AppColors.forest700),
+          const Icon(
+            Icons.offline_pin_rounded,
+            size: 18,
+            color: AppColors.forest700,
+          ),
           const SizedBox(width: 8),
           Expanded(
-            child: Text('Available offline · $_sizeLabel',
-                style: const TextStyle(fontSize: 12.5, color: AppColors.ink, fontWeight: FontWeight.w600)),
+            child: Text(
+              'Available offline · $_sizeLabel',
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppColors.ink,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
           TextButton(
             onPressed: _remove,
@@ -621,16 +759,23 @@ class _HealthBanner extends ConsumerWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: warn ? const Color(0xFFFFD3BC) : AppColors.border),
+        border: Border.all(
+          color: warn ? const Color(0xFFFFD3BC) : AppColors.border,
+        ),
       ),
       child: Row(
         children: [
-          Icon(warn ? Icons.info_outline_rounded : Icons.history_rounded,
-              size: 16, color: color),
+          Icon(
+            warn ? Icons.info_outline_rounded : Icons.history_rounded,
+            size: 16,
+            color: color,
+          ),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(summary,
-                style: TextStyle(color: color, fontSize: 12, height: 1.35)),
+            child: Text(
+              summary,
+              style: TextStyle(color: color, fontSize: 12, height: 1.35),
+            ),
           ),
         ],
       ),

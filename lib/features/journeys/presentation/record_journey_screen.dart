@@ -10,7 +10,6 @@ import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:travla_customer_app/app/theme/app_colors.dart';
-import 'package:travla_customer_app/features/journeys/presentation/journey_vector_map.dart';
 import 'package:travla_customer_app/core/auth/secure_token_store.dart';
 import 'package:travla_customer_app/core/config/app_config.dart';
 import 'package:travla_customer_app/core/network/api_failure.dart';
@@ -18,6 +17,33 @@ import 'package:travla_customer_app/features/journeys/data/journey_record_task_h
 import 'package:travla_customer_app/features/journeys/data/journey_repository.dart';
 import 'package:travla_customer_app/features/journeys/domain/journey_models.dart';
 import 'package:travla_customer_app/features/journeys/presentation/drop_road_tag_sheet.dart';
+import 'package:travla_customer_app/features/journeys/presentation/journey_map_style.dart';
+import 'package:travla_customer_app/features/journeys/presentation/journey_vector_map.dart';
+import 'package:travla_customer_app/features/journeys/presentation/road_tag_sheet.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+
+/// Whether a journey recording is live in the background service — used to
+/// offer "return to recording" after the app was closed or navigated away.
+Future<bool> isJourneyRecordingActive() async {
+  try {
+    if (!await FlutterForegroundTask.isRunningService) return false;
+    final id = await FlutterForegroundTask.getData<String>(
+      key: kJourneyActiveId,
+    );
+    return id != null && id.isNotEmpty;
+  } catch (_) {
+    return false;
+  }
+}
+
+enum _Follow { free, follow, headingUp }
+
+/// The animated head of the trail: where the puck is drawn this frame.
+class _Head {
+  const _Head(this.point, this.bearing);
+  final LatLng point;
+  final double? bearing;
+}
 
 class RecordJourneyScreen extends ConsumerStatefulWidget {
   const RecordJourneyScreen({
@@ -36,8 +62,10 @@ class RecordJourneyScreen extends ConsumerStatefulWidget {
       _RecordJourneyScreenState();
 }
 
-class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
+class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final _mapController = MapController();
+  bool _mapReady = false;
 
   late final TextEditingController _titleCtrl;
   late String _mode;
@@ -52,22 +80,32 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
   DateTime? _startedAt;
   int _elapsed = 0;
 
+  // Recording runs in a foreground-service isolate (journey_record_task_handler)
+  // which owns the trail; this screen renders what it streams and re-syncs a
+  // full snapshot whenever it (re)attaches — e.g. after the camera was opened
+  // to photograph a pothole, or the app was backgrounded.
   final List<LatLng> _trail = [];
+  final List<NearbyRoadReport> _pins = [];
   double _distanceM = 0;
   double? _speed;
+  double? _accuracy;
+  bool _moving = false;
+  DateTime? _lastAcceptedAt;
+  DateTime? _lastFixAt;
 
-  // Recording runs in a foreground-service isolate (see
-  // journey_record_task_handler) so it keeps going — and keeps saving points —
-  // when the app is backgrounded or the screen is locked, behind a persistent
-  // notification. The UI just presents what the service streams back.
+  // Smooth follow: each fix glides the puck (and camera) from where it is now
+  // to the new position over roughly the fix interval, instead of jumping.
+  late final AnimationController _glide;
+  final ValueNotifier<_Head?> _head = ValueNotifier(null);
+  LatLng? _from;
+  LatLng? _to;
+  double? _fromBearing;
+  double? _toBearing;
 
-  // The stable position shown on the map (anchor while parked, accepted fix
-  // while moving) — kept separate from the recorded trail so the live marker
-  // never jitters even during a hold.
-  LatLng? _live;
+  _Follow _follow = _Follow.follow;
 
-  // Camera keeps the user centred until they pan; the locate button re-arms it.
-  bool _autoFollow = true;
+  Completer<Map<dynamic, dynamic>>? _snapshotWaiter;
+  Completer<bool>? _flushWaiter;
 
   @override
   void initState() {
@@ -83,7 +121,10 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
         ? widget.initialMode
         : 'DRIVING';
     _vehicleId = widget.initialVehicleId;
+    _glide = AnimationController(vsync: this)..addListener(_onGlide);
+    WidgetsBinding.instance.addObserver(this);
     FlutterForegroundTask.addTaskDataCallback(_onServiceData);
+    WakelockPlus.enable();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _start();
     });
@@ -91,13 +132,26 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     FlutterForegroundTask.removeTaskDataCallback(_onServiceData);
+    WakelockPlus.disable();
     _ticker?.cancel();
-    // If the screen is torn down while still recording, stop the service too so
-    // we don't orphan a headless recording.
-    if (_recording) FlutterForegroundTask.stopService();
+    _glide.dispose();
+    _head.dispose();
+    // Deliberately NOT stopping the service here: if this screen is torn down
+    // while recording (a notification deep link, the OS recreating the app
+    // after the camera), the journey keeps recording and can be re-opened.
     _titleCtrl.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Back from the camera / background: pull the full trail so nothing
+    // recorded meanwhile is missing from the map.
+    if (state == AppLifecycleState.resumed && _recording) {
+      FlutterForegroundTask.sendDataToTask({'cmd': kJourneyCmdSnapshot});
+    }
   }
 
   Future<bool> _ensurePermission() async {
@@ -127,6 +181,16 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
     });
     try {
       if (!await _ensurePermission()) return;
+
+      // A recording already live in the background? Re-attach to it.
+      if (await _tryAttach()) return;
+      if (await FlutterForegroundTask.isRunningService) {
+        throw const ApiFailure(
+          'Live vehicle tracking is using GPS right now. Stop it from the '
+          "vehicle's Tracking tab, then start your journey.",
+        );
+      }
+
       final id = await ref
           .read(journeyRepositoryProvider)
           .create(
@@ -139,17 +203,12 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
       }
       _journeyId = id;
       _startedAt = DateTime.now();
-      _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) {
-          setState(
-            () => _elapsed = DateTime.now().difference(_startedAt!).inSeconds,
-          );
-        }
-      });
       // Seed the camera on the user's current spot so recording opens centred
-      // on them (not the middle of Nigeria) before the first service fix lands.
-      _live = await _quickFix();
+      // on them before the first service fix lands.
+      final seed = await _quickFix();
+      if (seed != null) _head.value = _Head(seed, null);
       await _startRecordingService(id);
+      _beginTicker();
       setState(() => _recording = true);
     } on ApiFailure catch (f) {
       setState(() => _error = f.message);
@@ -158,6 +217,103 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Re-attaches to a recording that is still running in the service.
+  Future<bool> _tryAttach() async {
+    if (!await isJourneyRecordingActive()) return false;
+    final id = await FlutterForegroundTask.getData<String>(
+      key: kJourneyActiveId,
+    );
+    final snapshot = await _requestSnapshot();
+    if (snapshot == null || snapshot['journey_id']?.toString() != id) {
+      // Stale marker from a recording that died — clear it and start fresh.
+      await _clearActiveKeys();
+      return false;
+    }
+    _journeyId = id;
+    final title = await FlutterForegroundTask.getData<String>(
+      key: kJourneyActiveTitle,
+    );
+    if (title != null && title.isNotEmpty) _titleCtrl.text = title;
+    _mode =
+        await FlutterForegroundTask.getData<String>(
+          key: kJourneyTransportMode,
+        ) ??
+        _mode;
+    final startedMs = await FlutterForegroundTask.getData<int>(
+      key: kJourneyStartedAt,
+    );
+    _startedAt = startedMs != null
+        ? DateTime.fromMillisecondsSinceEpoch(startedMs)
+        : DateTime.now();
+    _applySnapshot(snapshot);
+    if (_trail.isNotEmpty) _head.value = _Head(_trail.last, null);
+    _beginTicker();
+    unawaited(_loadPins());
+    setState(() => _recording = true);
+    return true;
+  }
+
+  /// Pins already dropped on this journey (after re-attaching).
+  Future<void> _loadPins() async {
+    final id = _journeyId;
+    if (id == null) return;
+    try {
+      final journey = await ref.read(journeyRepositoryProvider).show(id);
+      if (!mounted) return;
+      setState(() {
+        for (final pin in journey.roadReports) {
+          if (!_pins.any((p) => p.id == pin.id)) _pins.add(pin);
+        }
+      });
+    } catch (_) {
+      // Pins are a nice-to-have on the live map.
+    }
+  }
+
+  Future<Map<dynamic, dynamic>?> _requestSnapshot() async {
+    final waiter = Completer<Map<dynamic, dynamic>>();
+    _snapshotWaiter = waiter;
+    FlutterForegroundTask.sendDataToTask({'cmd': kJourneyCmdSnapshot});
+    try {
+      return await waiter.future.timeout(const Duration(seconds: 3));
+    } catch (_) {
+      return null;
+    } finally {
+      _snapshotWaiter = null;
+    }
+  }
+
+  void _applySnapshot(Map<dynamic, dynamic> data) {
+    final raw = data['trail'];
+    if (raw is List) {
+      _trail
+        ..clear()
+        ..addAll(
+          raw
+              .whereType<List>()
+              .where((e) => e.length >= 2)
+              .map(
+                (e) =>
+                    LatLng((e[0] as num).toDouble(), (e[1] as num).toDouble()),
+              ),
+        );
+    }
+    _distanceM = (data['distance_m'] as num?)?.toDouble() ?? _distanceM;
+  }
+
+  void _beginTicker() {
+    _ticker?.cancel();
+    void tick() {
+      final started = _startedAt;
+      if (mounted && started != null) {
+        setState(() => _elapsed = DateTime.now().difference(started).inSeconds);
+      }
+    }
+
+    tick();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => tick());
   }
 
   /// A fast best-effort current position for seeding the camera at start —
@@ -180,12 +336,23 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
     }
   }
 
-  /// Recenter the map on the user and re-enable follow.
-  void _recenter() {
-    final at = _live;
-    if (at == null) return;
-    setState(() => _autoFollow = true);
-    _mapController.move(at, 15);
+  /// Locate button: free → follow (north up) → heading-up → follow …
+  void _cycleFollow() {
+    final head = _head.value;
+    setState(() {
+      _follow = switch (_follow) {
+        _Follow.free => _Follow.follow,
+        _Follow.follow => _Follow.headingUp,
+        _Follow.headingUp => _Follow.follow,
+      };
+    });
+    if (!_mapReady || head == null) return;
+    final zoom = math.max(_mapController.camera.zoom, 15.5);
+    if (_follow == _Follow.follow) {
+      _mapController.moveAndRotate(head.point, zoom, 0);
+    } else {
+      _mapController.moveAndRotate(head.point, zoom, -(head.bearing ?? 0));
+    }
   }
 
   /// Start the foreground recording service, handing it the points endpoint +
@@ -210,6 +377,18 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
       key: kJourneyTransportMode,
       value: _mode,
     );
+    await FlutterForegroundTask.saveData(
+      key: kJourneyActiveId,
+      value: journeyId,
+    );
+    await FlutterForegroundTask.saveData(
+      key: kJourneyActiveTitle,
+      value: _titleCtrl.text,
+    );
+    await FlutterForegroundTask.saveData(
+      key: kJourneyStartedAt,
+      value: _startedAt!.millisecondsSinceEpoch,
+    );
 
     FlutterForegroundTask.init(
       androidNotificationOptions: AndroidNotificationOptions(
@@ -221,7 +400,9 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
       ),
       iosNotificationOptions: const IOSNotificationOptions(),
       foregroundTaskOptions: ForegroundTaskOptions(
-        eventAction: ForegroundTaskEventAction.repeat(2000),
+        // GPS arrives on a continuous stream; this beat only drives the
+        // watchdog, notification text and upload flushing.
+        eventAction: ForegroundTaskEventAction.repeat(3000),
         allowWakeLock: true,
         allowWifiLock: true,
       ),
@@ -234,12 +415,39 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
       callback: journeyRecordCallback,
     );
     if (result is ServiceRequestFailure) {
+      await _clearActiveKeys();
       throw ApiFailure('Could not start recording: ${result.error}');
     }
   }
 
+  Future<void> _clearActiveKeys() async {
+    for (final key in [
+      kJourneyActiveId,
+      kJourneyActiveTitle,
+      kJourneyStartedAt,
+    ]) {
+      try {
+        await FlutterForegroundTask.removeData(key: key);
+      } catch (_) {}
+    }
+  }
+
+  /// Ask the service to upload everything it holds, then stop it.
   Future<void> _stopRecordingService() async {
+    if (_recording) {
+      final waiter = Completer<bool>();
+      _flushWaiter = waiter;
+      FlutterForegroundTask.sendDataToTask({'cmd': kJourneyCmdFlush});
+      try {
+        await waiter.future.timeout(const Duration(seconds: 8));
+      } catch (_) {
+        // Offline — the service's own final flush still gets a chance.
+      } finally {
+        _flushWaiter = null;
+      }
+    }
     _recording = false;
+    await _clearActiveKeys();
     try {
       await FlutterForegroundTask.stopService();
     } catch (_) {
@@ -247,34 +455,128 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
     }
   }
 
-  /// Progress streamed from the recording isolate (foreground or background).
+  /// Everything streamed from the recording isolate.
   void _onServiceData(Object data) {
-    if (data is! Map) return;
+    if (data is! Map || !mounted) return;
+    switch (data['type']) {
+      case 'snapshot':
+        final waiter = _snapshotWaiter;
+        if (waiter != null && !waiter.isCompleted) {
+          waiter.complete(data);
+        } else if (_recording && data['journey_id']?.toString() == _journeyId) {
+          setState(() => _applySnapshot(data));
+        }
+        return;
+      case 'flushed':
+        final waiter = _flushWaiter;
+        if (waiter != null && !waiter.isCompleted) {
+          waiter.complete(data['ok'] == true);
+        }
+        return;
+    }
+    if (!_recording) return;
+    _onFix(data);
+  }
+
+  void _onFix(Map<dynamic, dynamic> data) {
+    final now = DateTime.now();
+    final decision = data['decision']?.toString();
+    _lastFixAt = now;
+    if (decision == 'rejected') {
+      // Too inaccurate to trust — keep the puck where it is.
+      setState(() => _accuracy = (data['accuracy'] as num?)?.toDouble());
+      return;
+    }
     final lat = (data['lat'] as num?)?.toDouble();
     final lng = (data['lng'] as num?)?.toDouble();
     if (lat == null || lng == null) return;
+    final anchor = LatLng(lat, lng);
+    final moving = data['moving'] == true;
+    _lastAcceptedAt = now;
 
-    final point = LatLng(lat, lng);
-    final moved = data['decision']?.toString() == 'moved';
-    final dist = (data['distance_m'] as num?)?.toDouble();
-    final speed = (data['speed_kmh'] as num?)?.toDouble();
+    if (decision == 'moved') {
+      _trail.add(anchor);
+      // The service is the source of truth — if we missed fixes while
+      // paused, re-sync the whole trail.
+      final serverCount = (data['points'] as num?)?.toInt();
+      if (serverCount != null && serverCount != _trail.length) {
+        FlutterForegroundTask.sendDataToTask({'cmd': kJourneyCmdSnapshot});
+      }
+    }
+
+    // While rolling, show the raw fix (the filter's anchor lags behind real
+    // movement by up to its gate); while parked, the steady anchor.
+    final rawLat = (data['raw_lat'] as num?)?.toDouble();
+    final rawLng = (data['raw_lng'] as num?)?.toDouble();
+    final display = moving && rawLat != null && rawLng != null
+        ? LatLng(rawLat, rawLng)
+        : anchor;
+
+    final speedMps = (data['speed_mps'] as num?)?.toDouble() ?? -1;
+    final heading = (data['heading'] as num?)?.toDouble() ?? -1;
+    final current = _head.value;
+    double? bearing = current?.bearing;
+    if (speedMps >= 1.5 && heading >= 0) {
+      bearing = heading;
+    } else if (current != null &&
+        const Distance().as(LengthUnit.Meter, current.point, display) > 4) {
+      bearing = bearingBetween(current.point, display);
+    }
 
     setState(() {
-      _live = point;
-      if (dist != null) _distanceM = dist;
-      _speed = speed;
-      if (moved) _trail.add(point);
+      _distanceM = (data['distance_m'] as num?)?.toDouble() ?? _distanceM;
+      _speed = (data['speed_kmh'] as num?)?.toDouble();
+      _accuracy = (data['accuracy'] as num?)?.toDouble();
+      _moving = moving;
     });
-    if (_autoFollow) {
-      _mapController.move(point, _mapController.camera.zoom);
+    _glideTo(display, bearing);
+  }
+
+  void _glideTo(LatLng target, double? bearing) {
+    final current = _head.value;
+    if (current == null) {
+      _head.value = _Head(target, bearing);
+      _followCamera(target, bearing);
+      return;
+    }
+    _from = current.point;
+    _fromBearing = current.bearing ?? bearing;
+    _to = target;
+    _toBearing = bearing;
+    // ~1 s between fixes; glide a touch shorter so we arrive before the next.
+    _glide.duration = const Duration(milliseconds: 900);
+    _glide.forward(from: 0);
+  }
+
+  void _onGlide() {
+    final from = _from, to = _to;
+    if (from == null || to == null) return;
+    final t = Curves.easeOut.transform(_glide.value);
+    final point = LatLng(
+      from.latitude + (to.latitude - from.latitude) * t,
+      from.longitude + (to.longitude - from.longitude) * t,
+    );
+    final fb = _fromBearing, tb = _toBearing;
+    final bearing = fb == null || tb == null
+        ? (tb ?? fb)
+        : lerpBearing(fb, tb, t);
+    _head.value = _Head(point, bearing);
+    _followCamera(point, bearing);
+  }
+
+  void _followCamera(LatLng point, double? bearing) {
+    if (!_mapReady || _follow == _Follow.free) return;
+    final zoom = _mapController.camera.zoom;
+    if (_follow == _Follow.headingUp && bearing != null) {
+      _mapController.moveAndRotate(point, zoom, -bearing);
+    } else {
+      _mapController.move(point, zoom);
     }
   }
 
   /// A journey worth saving needs at least two recorded points *and* enough
-  /// real ground covered — the movement filter only appends points on genuine
-  /// movement, so this reliably separates "I actually went somewhere" from "I
-  /// stood still and GPS jittered". Saving a no-movement trail produced a
-  /// single-point journey that then errored when opened.
+  /// real ground covered — separates "I actually went somewhere" from "I
+  /// stood still and GPS jittered".
   double get _minSaveDistanceM {
     if (_mode == 'WALKING') return 8;
     if (_mode == 'OTHER') return 12;
@@ -283,6 +585,20 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
 
   bool get _hasRealTrail =>
       _trail.length >= 2 && _distanceM >= _minSaveDistanceM;
+
+  /// What the HUD should say about GPS / movement, or null when all is well.
+  String? get _gpsHint {
+    final now = DateTime.now();
+    if (_lastFixAt == null) return 'Getting a GPS fix…';
+    final accepted = _lastAcceptedAt;
+    if (accepted == null || now.difference(accepted).inSeconds >= 8) {
+      return 'Weak GPS signal — keep the phone where it can see the sky';
+    }
+    if (_moving || _hasRealTrail) return null;
+    return _mode == 'WALKING'
+        ? 'Walk a little to build your trail…'
+        : 'Waiting for movement…';
+  }
 
   /// The "Stop & save" button. Saves when there's a real trail; otherwise
   /// there's nothing to save, so we offer to discard or keep recording.
@@ -302,7 +618,6 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
   Future<void> _saveAndLeave() async {
     setState(() => _busy = true);
     _ticker?.cancel();
-    // Stopping the service triggers its final flush of any buffered points.
     await _stopRecordingService();
     final id = _journeyId;
     // Snap to roads before showing the result, so the saved journey opens
@@ -315,6 +630,7 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
       }
     }
     ref.invalidate(journeysProvider);
+    if (id != null) ref.invalidate(journeyProvider(id));
     if (!mounted) return;
     if (id != null && id.isNotEmpty) {
       context.pushReplacement('/journeys/$id');
@@ -403,22 +719,26 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
     if (action == 'discard') await _discardAndLeave();
   }
 
-  /// Drop a rich road-report tag (photo/audio/video) at the current position.
+  /// Drop a road-report tag (photo/audio/video) at the current position. The
+  /// recording carries on in the service while the sheet / camera is open.
   void _dropTag() {
-    final at = _live;
+    final at = _head.value?.point;
     if (at == null) {
-      _snackWaiting();
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Waiting for your GPS position…')),
+        );
       return;
     }
-    showDropRoadTagSheet(context, position: at);
-  }
-
-  void _snackWaiting() {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(content: Text('Waiting for your GPS position…')),
-      );
+    showDropRoadTagSheet(
+      context,
+      position: at,
+      journeyId: _journeyId,
+      onDropped: (pin) {
+        if (mounted) setState(() => _pins.add(pin));
+      },
+    );
   }
 
   @override
@@ -430,7 +750,20 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
           ? _startingView()
           : Scaffold(
               backgroundColor: AppColors.canvas,
-              appBar: AppBar(title: const Text('Recording…')),
+              appBar: AppBar(
+                title: Text(
+                  _titleCtrl.text.trim().isEmpty
+                      ? 'Recording…'
+                      : _titleCtrl.text.trim(),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                actions: const [
+                  Padding(
+                    padding: EdgeInsets.only(right: 14),
+                    child: _RecDot(),
+                  ),
+                ],
+              ),
               body: _recordingView(),
             ),
     );
@@ -551,47 +884,83 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
 
   Widget _recordingView() {
     final center =
-        _live ??
+        _head.value?.point ??
         (_trail.isNotEmpty ? _trail.last : const LatLng(9.0820, 8.6753));
+    final hint = _gpsHint;
     return Stack(
       children: [
         FlutterMap(
           mapController: _mapController,
           options: MapOptions(
             initialCenter: center,
-            initialZoom: 13,
-            // Rotation is enabled; panning pauses auto-follow until "locate".
-            onPointerDown: (_, _) {
-              if (_autoFollow) setState(() => _autoFollow = false);
+            initialZoom: 16,
+            maxZoom: 19,
+            onMapReady: () => _mapReady = true,
+            // Any drag / pinch / rotate hands the camera to the user until
+            // they tap the locate button again (taps on pins don't count).
+            onPositionChanged: (_, hasGesture) {
+              if (hasGesture && _follow != _Follow.free) {
+                setState(() => _follow = _Follow.free);
+              }
             },
           ),
           children: [
             travlaVectorTileLayer(),
-            if (_trail.length >= 2)
-              PolylineLayer(
-                polylines: [
-                  Polyline(
-                    points: _trail,
-                    strokeWidth: 5,
-                    color: AppColors.orange,
-                  ),
-                ],
+            PolylineLayer(polylines: trailPolylines(List.of(_trail))),
+            if (_trail.isNotEmpty)
+              MarkerLayer(
+                markers: [journeyEndpointMarker(_trail.first, start: true)],
               ),
-            if (_live != null || _trail.isNotEmpty)
+            // The live head: the line from the last recorded point to the
+            // gliding puck, the accuracy halo and the puck itself.
+            ValueListenableBuilder<_Head?>(
+              valueListenable: _head,
+              builder: (context, head, _) {
+                if (head == null) return const SizedBox.shrink();
+                final acc = _accuracy;
+                return Stack(
+                  children: [
+                    if (_moving && _trail.isNotEmpty)
+                      PolylineLayer(
+                        polylines: trailPolylines([_trail.last, head.point]),
+                      ),
+                    if (acc != null && acc > 8 && acc < 80)
+                      CircleLayer(
+                        circles: [
+                          CircleMarker(
+                            point: head.point,
+                            radius: acc,
+                            useRadiusInMeter: true,
+                            color: JourneyMapStyle.live.withValues(alpha: .10),
+                            borderColor: JourneyMapStyle.live.withValues(
+                              alpha: .25,
+                            ),
+                            borderStrokeWidth: 1,
+                          ),
+                        ],
+                      ),
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: head.point,
+                          width: 30,
+                          height: 30,
+                          child: LivePuck(bearing: head.bearing),
+                        ),
+                      ],
+                    ),
+                  ],
+                );
+              },
+            ),
+            if (_pins.isNotEmpty)
               MarkerLayer(
                 markers: [
-                  Marker(
-                    point: _live ?? _trail.last,
-                    width: 24,
-                    height: 24,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: AppColors.forest700,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 3),
-                      ),
+                  for (final pin in _pins)
+                    roadPinMarker(
+                      pin,
+                      onTap: () => showRoadTagSheet(context, report: pin),
                     ),
-                  ),
                 ],
               ),
           ],
@@ -626,9 +995,16 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
                       _speed != null ? '${_speed!.round()}' : '—',
                       'km/h',
                     ),
+                    if (_pins.isNotEmpty) ...[
+                      _div(),
+                      _liveStat(
+                        '${_pins.length}',
+                        _pins.length == 1 ? 'pin' : 'pins',
+                      ),
+                    ],
                   ],
                 ),
-                if (!_hasRealTrail) ...[
+                if (hint != null) ...[
                   const SizedBox(height: 8),
                   Row(
                     mainAxisSize: MainAxisSize.min,
@@ -642,14 +1018,14 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        _mode == 'WALKING'
-                            ? 'Walk a little to build your trail…'
-                            : 'Waiting for movement…',
-                        style: TextStyle(
-                          color: AppColors.muted,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
+                      Flexible(
+                        child: Text(
+                          hint,
+                          style: const TextStyle(
+                            color: AppColors.muted,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ],
@@ -664,10 +1040,21 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
           bottom: 88,
           child: FloatingActionButton.small(
             heroTag: 'record-locate',
+            tooltip: switch (_follow) {
+              _Follow.free => 'Follow me',
+              _Follow.follow => 'Face my direction',
+              _Follow.headingUp => 'North up',
+            },
             backgroundColor: AppColors.white,
-            foregroundColor: _autoFollow ? AppColors.forest700 : AppColors.ink,
-            onPressed: _recenter,
-            child: const Icon(Icons.my_location_rounded),
+            foregroundColor: _follow == _Follow.free
+                ? AppColors.ink
+                : JourneyMapStyle.live,
+            onPressed: _cycleFollow,
+            child: Icon(switch (_follow) {
+              _Follow.free => Icons.my_location_rounded,
+              _Follow.follow => Icons.gps_fixed_rounded,
+              _Follow.headingUp => Icons.navigation_rounded,
+            }),
           ),
         ),
         Positioned(
@@ -683,8 +1070,8 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
                     minimumSize: const Size.fromHeight(52),
                     backgroundColor: AppColors.white,
                   ),
-                  icon: const Icon(Icons.add_alert_outlined),
-                  label: const Text('Report'),
+                  icon: const Icon(Icons.add_location_alt_outlined),
+                  label: const Text('Drop pin'),
                 ),
               ),
               const SizedBox(width: 12),
@@ -732,4 +1119,38 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen> {
     String two(int n) => n.toString().padLeft(2, '0');
     return h > 0 ? '${two(h)}:${two(m)}:${two(sec)}' : '${two(m)}:${two(sec)}';
   }
+}
+
+/// Pulsing red "recording" dot for the app bar.
+class _RecDot extends StatefulWidget {
+  const _RecDot();
+
+  @override
+  State<_RecDot> createState() => _RecDotState();
+}
+
+class _RecDotState extends State<_RecDot> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: Tween<double>(begin: .35, end: 1).animate(_c),
+    child: Container(
+      width: 11,
+      height: 11,
+      decoration: const BoxDecoration(
+        color: AppColors.danger,
+        shape: BoxShape.circle,
+      ),
+    ),
+  );
 }

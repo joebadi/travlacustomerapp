@@ -24,6 +24,7 @@ class Journey {
     required this.visibility,
     required this.shareToken,
     required this.shareExpiresAt,
+    this.roadReports = const [],
   });
 
   final String id;
@@ -51,7 +52,13 @@ class Journey {
   final String? shareToken; // present only for the owner of a shared journey
   final String? shareExpiresAt;
 
-  bool get isShared => visibility == 'LINK' || visibility == 'PUBLIC' || visibility == 'ORGANISATION';
+  /// Pins (road reports) dropped while this journey was being recorded.
+  final List<NearbyRoadReport> roadReports;
+
+  bool get isShared =>
+      visibility == 'LINK' ||
+      visibility == 'PUBLIC' ||
+      visibility == 'ORGANISATION';
 
   /// The shareable link for this journey (opens the journey in Travla).
   String? get shareUrl =>
@@ -75,7 +82,10 @@ class Journey {
     return raw
         .whereType<List>()
         .where((e) => e.length >= 2)
-        .map((e) => LatLngPoint((e[0] as num).toDouble(), (e[1] as num).toDouble()))
+        .map(
+          (e) =>
+              LatLngPoint((e[0] as num).toDouble(), (e[1] as num).toDouble()),
+        )
         .toList(growable: false);
   }
 
@@ -92,19 +102,35 @@ class Journey {
       pointCount: (json['point_count'] as num?)?.toInt() ?? 0,
       recordedAt: json['recorded_at']?.toString(),
       createdAt: json['created_at']?.toString(),
-      vehiclePlate: json['vehicle'] is Map ? (json['vehicle'] as Map)['plate_number']?.toString() : null,
+      vehiclePlate: json['vehicle'] is Map
+          ? (json['vehicle'] as Map)['plate_number']?.toString()
+          : null,
       trail: points is List
           ? points
-              .whereType<Map>()
-              .map((p) => LatLngPoint((p['lat'] as num?)?.toDouble() ?? 0, (p['lng'] as num?)?.toDouble() ?? 0))
-              .toList(growable: false)
+                .whereType<Map>()
+                .map(
+                  (p) => LatLngPoint(
+                    (p['lat'] as num?)?.toDouble() ?? 0,
+                    (p['lng'] as num?)?.toDouble() ?? 0,
+                  ),
+                )
+                .toList(growable: false)
           : const [],
       matchedTrail: _pairs(json['matched_path']),
       isMatched: json['is_matched'] == true,
-      isMine: json['is_mine'] != false, // absent (older payloads) ⇒ treat as mine
+      isMine:
+          json['is_mine'] != false, // absent (older payloads) ⇒ treat as mine
       visibility: json['visibility']?.toString() ?? 'PRIVATE',
       shareToken: json['share_token']?.toString(),
       shareExpiresAt: json['share_expires_at']?.toString(),
+      roadReports: json['road_reports'] is List
+          ? (json['road_reports'] as List)
+                .whereType<Map>()
+                .map(
+                  (r) => NearbyRoadReport.fromJson(r.cast<String, dynamic>()),
+                )
+                .toList(growable: false)
+          : const [],
     );
   }
 }
@@ -137,13 +163,19 @@ class JourneyHealth {
       } else if (age < 30) {
         parts.add('Recorded ${age}d ago');
       } else if (age < 365) {
-        parts.add('Recorded ${(age / 30).round()} month${age < 60 ? '' : 's'} ago');
+        parts.add(
+          'Recorded ${(age / 30).round()} month${age < 60 ? '' : 's'} ago',
+        );
       } else {
-        parts.add('Recorded ${(age / 365).round()} year${age < 730 ? '' : 's'} ago');
+        parts.add(
+          'Recorded ${(age / 365).round()} year${age < 730 ? '' : 's'} ago',
+        );
       }
     }
     if (reportsAlongTrail > 0) {
-      parts.add('$reportsAlongTrail road change${reportsAlongTrail == 1 ? '' : 's'} along this route');
+      parts.add(
+        '$reportsAlongTrail road change${reportsAlongTrail == 1 ? '' : 's'} along this route',
+      );
     }
     return parts.isEmpty ? null : parts.join(' · ');
   }
@@ -185,7 +217,10 @@ class MyRoadReport {
     final media = json['media'];
     return MyRoadReport(
       id: json['id']?.toString() ?? '',
-      typeLabel: json['type_label']?.toString() ?? json['type']?.toString() ?? 'Report',
+      typeLabel:
+          json['type_label']?.toString() ??
+          json['type']?.toString() ??
+          'Report',
       description: json['description']?.toString(),
       status: json['status']?.toString() ?? 'ACTIVE',
       verificationLabel: json['verification_label']?.toString(),
@@ -194,9 +229,9 @@ class MyRoadReport {
       createdAt: json['created_at']?.toString(),
       media: media is List
           ? media
-              .whereType<Map>()
-              .map((m) => ReportMedia.fromJson(m.cast<String, dynamic>()))
-              .toList(growable: false)
+                .whereType<Map>()
+                .map((m) => ReportMedia.fromJson(m.cast<String, dynamic>()))
+                .toList(growable: false)
           : const [],
     );
   }
@@ -280,18 +315,27 @@ class NearbyRoadReport {
     return NearbyRoadReport(
       id: json['id']?.toString() ?? '',
       type: json['type']?.toString() ?? '',
-      typeLabel: json['type_label']?.toString() ?? json['type']?.toString() ?? 'Report',
+      typeLabel:
+          json['type_label']?.toString() ??
+          json['type']?.toString() ??
+          'Report',
       category: json['category']?.toString(),
       isDirectional: json['is_directional'] == true,
-      latitude: (json['latitude'] as num?)?.toDouble() ?? (json['lat'] as num?)?.toDouble() ?? 0,
-      longitude: (json['longitude'] as num?)?.toDouble() ?? (json['lng'] as num?)?.toDouble() ?? 0,
+      latitude:
+          (json['latitude'] as num?)?.toDouble() ??
+          (json['lat'] as num?)?.toDouble() ??
+          0,
+      longitude:
+          (json['longitude'] as num?)?.toDouble() ??
+          (json['lng'] as num?)?.toDouble() ??
+          0,
       description: json['description']?.toString(),
       verificationLabel: json['verification_label']?.toString(),
       media: media is List
           ? media
-              .whereType<Map>()
-              .map((m) => ReportMedia.fromJson(m.cast<String, dynamic>()))
-              .toList(growable: false)
+                .whereType<Map>()
+                .map((m) => ReportMedia.fromJson(m.cast<String, dynamic>()))
+                .toList(growable: false)
           : const [],
     );
   }

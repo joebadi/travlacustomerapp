@@ -12,10 +12,15 @@ class JourneyRepository {
 
   Future<List<Journey>> list() async {
     try {
-      final response = await _apiClient.dio.get<Map<String, dynamic>>('/journeys');
+      final response = await _apiClient.dio.get<Map<String, dynamic>>(
+        '/journeys',
+      );
       final data = response.data?['data'];
       if (data is! List) return const [];
-      return data.whereType<Map<String, dynamic>>().map(Journey.fromJson).toList(growable: false);
+      return data
+          .whereType<Map<String, dynamic>>()
+          .map(Journey.fromJson)
+          .toList(growable: false);
     } on DioException catch (exception) {
       throw ApiFailure.fromDio(exception);
     }
@@ -23,7 +28,9 @@ class JourneyRepository {
 
   Future<Journey> show(String journeyId) async {
     try {
-      final response = await _apiClient.dio.get<Map<String, dynamic>>('/journeys/$journeyId');
+      final response = await _apiClient.dio.get<Map<String, dynamic>>(
+        '/journeys/$journeyId',
+      );
       return Journey.fromJson(_dataMap(response.data));
     } on DioException catch (exception) {
       throw ApiFailure.fromDio(exception);
@@ -42,7 +49,8 @@ class JourneyRepository {
         data: {
           'title': title.trim(),
           'transport_mode': ?transportMode,
-          if (vehicleId != null && vehicleId.isNotEmpty) 'vehicle_id': vehicleId,
+          if (vehicleId != null && vehicleId.isNotEmpty)
+            'vehicle_id': vehicleId,
           'recorded_at': DateTime.now().toUtc().toIso8601String(),
         },
       );
@@ -52,7 +60,10 @@ class JourneyRepository {
     }
   }
 
-  Future<void> addPoints(String journeyId, List<Map<String, dynamic>> points) async {
+  Future<void> addPoints(
+    String journeyId,
+    List<Map<String, dynamic>> points,
+  ) async {
     if (points.isEmpty) return;
     try {
       await _apiClient.dio.post<Map<String, dynamic>>(
@@ -138,10 +149,15 @@ class JourneyRepository {
 
   Future<List<RoadReportType>> roadReportCatalogue() async {
     try {
-      final response = await _apiClient.dio.get<Map<String, dynamic>>('/road-reports/catalogue');
+      final response = await _apiClient.dio.get<Map<String, dynamic>>(
+        '/road-reports/catalogue',
+      );
       final data = response.data?['data'];
       if (data is! List) return const [];
-      return data.whereType<Map<String, dynamic>>().map(RoadReportType.fromJson).toList(growable: false);
+      return data
+          .whereType<Map<String, dynamic>>()
+          .map(RoadReportType.fromJson)
+          .toList(growable: false);
     } on DioException catch (exception) {
       throw ApiFailure.fromDio(exception);
     }
@@ -159,7 +175,10 @@ class JourneyRepository {
       );
       final data = response.data?['data'];
       if (data is! List) return const [];
-      return data.whereType<Map<String, dynamic>>().map(NearbyRoadReport.fromJson).toList(growable: false);
+      return data
+          .whereType<Map<String, dynamic>>()
+          .map(NearbyRoadReport.fromJson)
+          .toList(growable: false);
     } on DioException catch (exception) {
       throw ApiFailure.fromDio(exception);
     }
@@ -167,8 +186,11 @@ class JourneyRepository {
 
   /// Drop a road-report tag with optional photo/audio/video attachments.
   /// Sent as multipart so the media rides along.
-  Future<void> createRoadReport({
+  /// Drops a road report; [journeyId] links it to the journey being recorded
+  /// so it shows on that journey's map. Returns the created pin.
+  Future<NearbyRoadReport?> createRoadReport({
     required String type,
+    String? journeyId,
     required double latitude,
     required double longitude,
     double? heading,
@@ -185,17 +207,23 @@ class JourneyRepository {
         'latitude': latitude,
         'longitude': longitude,
         'heading': ?heading,
-        if (description != null && description.isNotEmpty) 'description': description,
+        if (description != null && description.isNotEmpty)
+          'description': description,
         'gps_accuracy': ?gpsAccuracy,
         'physically_travelled': physicallyTravelled ? 1 : 0,
-        if (photoPath != null)
-          'photo': await MultipartFile.fromFile(photoPath),
-        if (audioPath != null)
-          'audio': await MultipartFile.fromFile(audioPath),
-        if (videoPath != null)
-          'video': await MultipartFile.fromFile(videoPath),
+        if (journeyId != null && journeyId.isNotEmpty) 'journey_id': journeyId,
+        if (photoPath != null) 'photo': await MultipartFile.fromFile(photoPath),
+        if (audioPath != null) 'audio': await MultipartFile.fromFile(audioPath),
+        if (videoPath != null) 'video': await MultipartFile.fromFile(videoPath),
       });
-      await _apiClient.dio.post<Map<String, dynamic>>('/road-reports', data: form);
+      final response = await _apiClient.dio.post<Map<String, dynamic>>(
+        '/road-reports',
+        data: form,
+      );
+      final data = response.data?['data'];
+      return data is Map<String, dynamic>
+          ? NearbyRoadReport.fromJson(data)
+          : null;
     } on DioException catch (exception) {
       throw ApiFailure.fromDio(exception);
     }
@@ -258,20 +286,25 @@ final journeysProvider = FutureProvider.autoDispose<List<Journey>>((ref) {
   return ref.watch(journeyRepositoryProvider).list();
 });
 
-final journeyProvider = FutureProvider.autoDispose.family<Journey, String>((ref, id) {
+final journeyProvider = FutureProvider.autoDispose.family<Journey, String>((
+  ref,
+  id,
+) {
   return ref.watch(journeyRepositoryProvider).show(id);
 });
 
-final roadReportCatalogueProvider = FutureProvider.autoDispose<List<RoadReportType>>((ref) {
-  return ref.watch(journeyRepositoryProvider).roadReportCatalogue();
-});
+final roadReportCatalogueProvider =
+    FutureProvider.autoDispose<List<RoadReportType>>((ref) {
+      return ref.watch(journeyRepositoryProvider).roadReportCatalogue();
+    });
 
-final journeyHealthProvider =
-    FutureProvider.autoDispose.family<JourneyHealth, String>((ref, id) {
-  return ref.watch(journeyRepositoryProvider).health(id);
-});
+final journeyHealthProvider = FutureProvider.autoDispose
+    .family<JourneyHealth, String>((ref, id) {
+      return ref.watch(journeyRepositoryProvider).health(id);
+    });
 
-final myRoadReportsProvider =
-    FutureProvider.autoDispose<List<MyRoadReport>>((ref) {
+final myRoadReportsProvider = FutureProvider.autoDispose<List<MyRoadReport>>((
+  ref,
+) {
   return ref.watch(journeyRepositoryProvider).myRoadReports();
 });

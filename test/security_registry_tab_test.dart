@@ -24,8 +24,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Vehicle Security'), findsOneWidget);
-    expect(find.text('Instant plate check'), findsOneWidget);
+    expect(find.text('Public registry'), findsOneWidget);
+    expect(find.text('Seen a suspicious vehicle?'), findsOneWidget);
     expect(find.text('Reported stolen vehicles'), findsOneWidget);
     expect(find.text('Report stolen'), findsOneWidget);
 
@@ -58,8 +58,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Reports'), findsOneWidget);
-    expect(find.text('Vehicle Security'), findsOneWidget);
-    expect(find.text('Instant plate check'), findsOneWidget);
+    expect(find.text('Public registry'), findsOneWidget);
+    expect(find.text('Seen a suspicious vehicle?'), findsOneWidget);
   });
 
   testWidgets('Reports never blanks when every request fails', (tester) async {
@@ -81,8 +81,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('vehicle-reports-page')), findsOneWidget);
-    expect(find.text('Vehicle Security'), findsOneWidget);
-    expect(find.text('Instant plate check'), findsOneWidget);
+    expect(find.text('Public registry'), findsOneWidget);
+    expect(find.text('Seen a suspicious vehicle?'), findsOneWidget);
 
     await tester.tap(find.text('My reports').first);
     await tester.pumpAndSettle();

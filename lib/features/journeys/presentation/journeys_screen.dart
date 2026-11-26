@@ -11,6 +11,7 @@ import 'package:travla_customer_app/features/journeys/presentation/journey_vecto
 import 'package:travla_customer_app/core/network/api_failure.dart';
 import 'package:travla_customer_app/features/journeys/data/journey_repository.dart';
 import 'package:travla_customer_app/features/journeys/domain/journey_models.dart';
+import 'package:travla_customer_app/features/journeys/presentation/record_journey_screen.dart';
 import 'package:travla_customer_app/features/vehicles/data/garage_repository.dart';
 
 class JourneysScreen extends ConsumerStatefulWidget {
@@ -36,6 +37,10 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
   bool _showStartJourney = false;
   bool _openedSavedJourneys = false;
 
+  /// A journey still recording in the background (e.g. after leaving the
+  /// recording screen via a notification) — offer a way back to it.
+  bool _recordingLive = false;
+
   @override
   void initState() {
     super.initState();
@@ -60,7 +65,21 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
         );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _restoreLocationIfAllowed();
+      _checkLiveRecording();
     });
+  }
+
+  Future<void> _checkLiveRecording() async {
+    final live = await isJourneyRecordingActive();
+    if (mounted && live != _recordingLive) {
+      setState(() => _recordingLive = live);
+    }
+  }
+
+  /// Opens the recording screen, which re-attaches to a live recording.
+  Future<void> _openRecording([String? location]) async {
+    await context.push(location ?? '/journeys/record');
+    if (mounted) _checkLiveRecording();
   }
 
   @override
@@ -138,8 +157,14 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
   /// Smoothly fly the map to [dest]/[destZoom] instead of snapping.
   void _animatedMapMove(LatLng dest, double destZoom) {
     final camera = _mapController.camera;
-    final latTween = Tween<double>(begin: camera.center.latitude, end: dest.latitude);
-    final lngTween = Tween<double>(begin: camera.center.longitude, end: dest.longitude);
+    final latTween = Tween<double>(
+      begin: camera.center.latitude,
+      end: dest.latitude,
+    );
+    final lngTween = Tween<double>(
+      begin: camera.center.longitude,
+      end: dest.longitude,
+    );
     final zoomTween = Tween<double>(begin: camera.zoom, end: destZoom);
 
     _moveController?.dispose();
@@ -148,7 +173,10 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
       vsync: this,
     );
     _moveController = controller;
-    final anim = CurvedAnimation(parent: controller, curve: Curves.easeInOutCubic);
+    final anim = CurvedAnimation(
+      parent: controller,
+      curve: Curves.easeInOutCubic,
+    );
     controller.addListener(() {
       _mapController.move(
         LatLng(latTween.evaluate(anim), lngTween.evaluate(anim)),
@@ -156,7 +184,8 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
       );
     });
     controller.addStatusListener((status) {
-      if (status == AnimationStatus.completed || status == AnimationStatus.dismissed) {
+      if (status == AnimationStatus.completed ||
+          status == AnimationStatus.dismissed) {
         controller.dispose();
         if (identical(_moveController, controller)) _moveController = null;
       }
@@ -219,7 +248,7 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
         if (vehicleId != null && vehicleId.isNotEmpty) 'vehicle_id': vehicleId,
       },
     );
-    context.push(uri.toString());
+    _openRecording(uri.toString());
   }
 
   @override
@@ -289,6 +318,45 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
             ],
           ),
           const IgnorePointer(child: _MapAtmosphere()),
+          if (_recordingLive)
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 12,
+              left: 14,
+              right: 14,
+              child: Material(
+                color: AppColors.danger,
+                borderRadius: BorderRadius.circular(14),
+                elevation: 6,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: _openRecording,
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.fiber_manual_record_rounded,
+                          color: Colors.white,
+                          size: 16,
+                        ),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Journey recording in progress — tap to return',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        Icon(Icons.chevron_right_rounded, color: Colors.white),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           Positioned(
             left: 14,
             bottom: 20,
