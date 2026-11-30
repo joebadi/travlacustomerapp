@@ -8,6 +8,7 @@ import 'package:travla_customer_app/app/theme/app_colors.dart';
 import 'package:travla_customer_app/core/network/api_failure.dart';
 import 'package:travla_customer_app/features/journeys/data/journey_repository.dart';
 import 'package:travla_customer_app/features/journeys/domain/journey_models.dart';
+import 'package:travla_customer_app/features/journeys/presentation/journey_action_sheet.dart';
 
 /// Bottom sheet to drop a road-report tag at [position] while recording or
 /// following — pick a type, add a note, and optionally attach a photo, a voice
@@ -24,10 +25,10 @@ Future<void> showDropRoadTagSheet(
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     backgroundColor: AppColors.white,
-    showDragHandle: true,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
     builder: (_) => _DropRoadTagSheet(
       position: position,
@@ -80,7 +81,7 @@ class _DropRoadTagSheetState extends ConsumerState<_DropRoadTagSheet> {
       imageQuality: 70,
       maxWidth: 1600,
     );
-    if (x != null) setState(() => _photoPath = x.path);
+    if (mounted && x != null) setState(() => _photoPath = x.path);
   }
 
   Future<void> _pickVideo() async {
@@ -88,7 +89,7 @@ class _DropRoadTagSheetState extends ConsumerState<_DropRoadTagSheet> {
       source: ImageSource.camera,
       maxDuration: const Duration(seconds: 30),
     );
-    if (x != null) setState(() => _videoPath = x.path);
+    if (mounted && x != null) setState(() => _videoPath = x.path);
   }
 
   Future<void> _toggleAudio() async {
@@ -156,7 +157,7 @@ class _DropRoadTagSheetState extends ConsumerState<_DropRoadTagSheet> {
           );
       }
     } on ApiFailure catch (f) {
-      setState(() => _error = f.message);
+      if (mounted) setState(() => _error = f.message);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -166,116 +167,224 @@ class _DropRoadTagSheetState extends ConsumerState<_DropRoadTagSheet> {
   Widget build(BuildContext context) {
     final catalogue = ref.watch(roadReportCatalogueProvider);
 
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.only(
-          left: 20,
-          right: 20,
-          bottom: 16 + MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Drop a road tag',
-                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
+    return PopScope(
+      canPop: !_busy,
+      child: JourneyActionSheet(
+        icon: Icons.add_location_alt_rounded,
+        tint: AppColors.orangeDark,
+        title: 'Drop a pin',
+        description:
+            'Share what’s on the road to help others along this route.',
+        onClose: _busy ? null : () => Navigator.of(context).pop(),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.forest50,
+                borderRadius: BorderRadius.circular(14),
               ),
-              const SizedBox(height: 2),
-              const Text(
-                'Pinned at your current spot for anyone following this route.',
-                style: TextStyle(color: AppColors.muted, fontSize: 12),
-              ),
-              const SizedBox(height: 14),
-              catalogue.when(
-                loading: () => const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Center(child: CircularProgressIndicator()),
-                ),
-                error: (_, _) => const Text(
-                  'Tag types could not be loaded.',
-                  style: TextStyle(color: AppColors.danger, fontSize: 12.5),
-                ),
-                data: (types) => DropdownButtonFormField<String>(
-                  initialValue: _type,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'What is it?'),
-                  items: [
-                    for (final RoadReportType t in types)
-                      DropdownMenuItem(value: t.value, child: Text(t.label)),
-                  ],
-                  onChanged: _busy ? null : (v) => setState(() => _type = v),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _noteCtrl,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'Note (optional)',
-                  hintText: 'e.g. deep pothole in the right lane',
-                ),
-              ),
-              const SizedBox(height: 14),
-              Row(
+              child: const Row(
                 children: [
-                  _mediaButton(
-                    icon: _photoPath != null
-                        ? Icons.check_circle_rounded
-                        : Icons.photo_camera_outlined,
-                    label: 'Photo',
-                    active: _photoPath != null,
-                    onTap: _busy ? null : _pickPhoto,
+                  Icon(
+                    Icons.my_location_rounded,
+                    size: 20,
+                    color: AppColors.forest700,
                   ),
-                  const SizedBox(width: 8),
-                  _mediaButton(
-                    icon: _recordingAudio
-                        ? Icons.stop_circle_rounded
-                        : (_audioPath != null
-                              ? Icons.check_circle_rounded
-                              : Icons.mic_none_rounded),
-                    label: _recordingAudio ? 'Stop' : 'Audio',
-                    active: _audioPath != null || _recordingAudio,
-                    onTap: _busy ? null : _toggleAudio,
-                  ),
-                  const SizedBox(width: 8),
-                  _mediaButton(
-                    icon: _videoPath != null
-                        ? Icons.check_circle_rounded
-                        : Icons.videocam_outlined,
-                    label: 'Video',
-                    active: _videoPath != null,
-                    onTap: _busy ? null : _pickVideo,
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Pinned at your current location',
+                      style: TextStyle(
+                        color: AppColors.forest700,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                 ],
               ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(
+            ),
+            const SizedBox(height: 24),
+            _sectionLabel('What’s happening?'),
+            const SizedBox(height: 10),
+            catalogue.when(
+              loading: () => const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+              error: (_, _) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Couldn’t load report types.',
+                    style: TextStyle(color: AppColors.danger),
+                  ),
+                  TextButton.icon(
+                    onPressed: () =>
+                        ref.invalidate(roadReportCatalogueProvider),
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('Try again'),
+                  ),
+                ],
+              ),
+              data: (types) => Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final RoadReportType t in types)
+                    ChoiceChip(
+                      label: Text(t.label),
+                      selected: _type == t.value,
+                      onSelected: _busy
+                          ? null
+                          : (_) => setState(() {
+                              _type = t.value;
+                              _error = null;
+                            }),
+                      selectedColor: AppColors.orangeSoft,
+                      backgroundColor: AppColors.white,
+                      checkmarkColor: AppColors.orangeDark,
+                      labelStyle: TextStyle(
+                        color: _type == t.value
+                            ? AppColors.orangeDark
+                            : AppColors.ink,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      side: BorderSide(
+                        color: _type == t.value
+                            ? AppColors.orangeDark
+                            : AppColors.border,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            _sectionLabel('Add a note', optional: true),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _noteCtrl,
+              enabled: !_busy,
+              minLines: 2,
+              maxLines: 4,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                hintText: 'e.g. Deep pothole in the right lane',
+                fillColor: AppColors.canvas,
+              ),
+            ),
+            const SizedBox(height: 24),
+            _sectionLabel('Add evidence', optional: true),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                _mediaButton(
+                  icon: _photoPath != null
+                      ? Icons.check_circle_rounded
+                      : Icons.photo_camera_outlined,
+                  label: _photoPath != null ? 'Photo added' : 'Photo',
+                  active: _photoPath != null,
+                  onTap: _busy ? null : _pickPhoto,
+                ),
+                const SizedBox(width: 8),
+                _mediaButton(
+                  icon: _recordingAudio
+                      ? Icons.stop_circle_rounded
+                      : (_audioPath != null
+                            ? Icons.check_circle_rounded
+                            : Icons.mic_none_rounded),
+                  label: _recordingAudio
+                      ? 'Stop'
+                      : (_audioPath != null ? 'Audio added' : 'Audio'),
+                  active: _audioPath != null || _recordingAudio,
+                  onTap: _busy ? null : _toggleAudio,
+                ),
+                const SizedBox(width: 8),
+                _mediaButton(
+                  icon: _videoPath != null
+                      ? Icons.check_circle_rounded
+                      : Icons.videocam_outlined,
+                  label: _videoPath != null ? 'Video added' : 'Video',
+                  active: _videoPath != null,
+                  onTap: _busy ? null : _pickVideo,
+                ),
+              ],
+            ),
+            if (_recordingAudio) ...[
+              const SizedBox(height: 10),
+              const Text(
+                'Recording audio… Tap Stop when you’re done.',
+                style: TextStyle(color: AppColors.danger),
+              ),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Semantics(
+                liveRegion: true,
+                child: Text(
                   _error!,
                   style: const TextStyle(
                     color: AppColors.danger,
                     fontSize: 12.5,
                   ),
                 ),
-              ],
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _busy ? null : _submit,
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size.fromHeight(52),
-                  backgroundColor: AppColors.orange,
-                ),
-                child: Text(_busy ? 'Submitting…' : 'Drop tag'),
               ),
             ],
+          ],
+        ),
+        actions: FilledButton.icon(
+          onPressed: _busy || _type == null ? null : _submit,
+          style: FilledButton.styleFrom(
+            minimumSize: const Size.fromHeight(52),
+            backgroundColor: AppColors.orangeDark,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
           ),
+          icon: _busy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.white,
+                  ),
+                )
+              : const Icon(Icons.add_location_alt_rounded, size: 20),
+          label: Text(_busy ? 'Dropping pin…' : 'Drop pin'),
         ),
       ),
     );
   }
+
+  Widget _sectionLabel(String label, {bool optional = false}) => Wrap(
+    spacing: 8,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Text(
+        label,
+        style: const TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          color: AppColors.ink,
+        ),
+      ),
+      if (optional)
+        const Text(
+          'Optional',
+          style: TextStyle(fontSize: 12, color: AppColors.muted),
+        ),
+    ],
+  );
 
   Widget _mediaButton({
     required IconData icon,
@@ -284,17 +393,34 @@ class _DropRoadTagSheetState extends ConsumerState<_DropRoadTagSheet> {
     required VoidCallback? onTap,
   }) {
     return Expanded(
-      child: OutlinedButton.icon(
+      child: OutlinedButton(
         onPressed: onTap,
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size.fromHeight(48),
+          minimumSize: const Size.fromHeight(80),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+          backgroundColor: active ? AppColors.forest50 : AppColors.canvas,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           foregroundColor: active ? AppColors.forest700 : AppColors.ink,
           side: BorderSide(
             color: active ? AppColors.forest700 : AppColors.border,
           ),
         ),
-        icon: Icon(icon, size: 18),
-        label: Text(label, style: const TextStyle(fontSize: 12.5)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 24),
+            const SizedBox(height: 8),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -18,6 +18,7 @@ import 'package:travla_customer_app/features/journeys/data/journey_record_task_h
 import 'package:travla_customer_app/features/journeys/data/journey_repository.dart';
 import 'package:travla_customer_app/features/journeys/domain/journey_models.dart';
 import 'package:travla_customer_app/features/journeys/presentation/drop_road_tag_sheet.dart';
+import 'package:travla_customer_app/features/journeys/presentation/finish_journey_sheet.dart';
 import 'package:travla_customer_app/features/journeys/presentation/journey_map_style.dart';
 import 'package:travla_customer_app/features/journeys/presentation/journey_vector_map.dart';
 import 'package:travla_customer_app/features/journeys/presentation/road_tag_sheet.dart';
@@ -725,29 +726,7 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
   Future<void> _stop() async {
     if (_busy) return;
     if (_hasRealTrail) {
-      final save = await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: const Text('Finish this journey?'),
-          content: Text(
-            '${(_distanceM / 1000).toStringAsFixed(2)} km in '
-            '${_hms(_elapsed)}. It will be saved to My journeys.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(c).pop(false),
-              child: Text(_paused ? 'Stay paused' : 'Keep recording'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.forest700,
-              ),
-              onPressed: () => Navigator.of(c).pop(true),
-              child: const Text('Finish & save'),
-            ),
-          ],
-        ),
-      );
+      final save = await _confirmFinish(hasTrail: true);
       if (save == true) await _saveAndLeave();
       return;
     }
@@ -802,29 +781,19 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
   }
 
   /// Returns 'discard', 'keep', or null (dismissed).
-  Future<String?> _askNoMovement() {
-    return showDialog<String>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('No movement recorded'),
-        content: const Text(
-          "We haven't detected any real movement yet, so there's nothing to "
-          'save. Keep recording once you start moving, or discard this journey.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(c).pop('keep'),
-            child: const Text('Keep recording'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
-            onPressed: () => Navigator.of(c).pop('discard'),
-            child: const Text('Discard'),
-          ),
-        ],
-      ),
-    );
+  Future<String?> _askNoMovement() async {
+    final discard = await _confirmFinish(hasTrail: false);
+    return discard == null ? null : (discard ? 'discard' : 'keep');
   }
+
+  Future<bool?> _confirmFinish({required bool hasTrail}) =>
+      showFinishJourneySheet(
+        context,
+        hasTrail: hasTrail,
+        paused: _paused,
+        distance: '${(_distanceM / 1000).toStringAsFixed(2)} km',
+        duration: _hms(_elapsed),
+      );
 
   /// Handles hardware-back / swipe-back while the screen is up, so exiting
   /// never silently drops a real trail or leaves an empty draft behind.
@@ -836,26 +805,8 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
       return;
     }
     if (_hasRealTrail) {
-      final action = await showDialog<String>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: const Text('Finish this journey?'),
-          content: const Text(
-            'Save what you have recorded so far, or keep going.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(c).pop('keep'),
-              child: const Text('Keep recording'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(c).pop('save'),
-              child: const Text('Save & exit'),
-            ),
-          ],
-        ),
-      );
-      if (action == 'save') await _saveAndLeave();
+      final save = await _confirmFinish(hasTrail: true);
+      if (save == true) await _saveAndLeave();
       return;
     }
     final action = await _askNoMovement();
