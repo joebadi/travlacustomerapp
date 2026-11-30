@@ -153,7 +153,7 @@ class _RoadTagSheetState extends ConsumerState<_RoadTagSheet> {
               ],
               if (r.hasMedia) ...[
                 const SizedBox(height: 14),
-                _MediaStrip(media: r.media),
+                RoadReportMediaStrip(media: r.media),
               ],
               if (_error != null) ...[
                 const SizedBox(height: 12),
@@ -202,8 +202,8 @@ class _RoadTagSheetState extends ConsumerState<_RoadTagSheet> {
   }
 }
 
-class _MediaStrip extends StatelessWidget {
-  const _MediaStrip({required this.media});
+class RoadReportMediaStrip extends StatelessWidget {
+  const RoadReportMediaStrip({super.key, required this.media});
 
   final List<ReportMedia> media;
 
