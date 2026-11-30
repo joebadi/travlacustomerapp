@@ -19,9 +19,26 @@ const kJourneyActiveId = 'journey_active_id';
 const kJourneyActiveTitle = 'journey_active_title';
 const kJourneyStartedAt = 'journey_started_at';
 
+/// Pause state, persisted so a re-attaching UI (or a restarted service) knows
+/// the journey is paused and how much paused time to leave out of the clock.
+const kJourneyPausedAt = 'journey_paused_at'; // epoch ms while paused
+const kJourneyPausedMs = 'journey_paused_ms'; // finished pauses, total ms
+
 /// Messages the UI sends to the recording isolate.
 const kJourneyCmdSnapshot = 'snapshot';
 const kJourneyCmdFlush = 'flush';
+const kJourneyCmdPause = 'pause';
+const kJourneyCmdResume = 'resume';
+
+/// Notification action buttons (ids double as the commands above).
+const kJourneyPauseButton = NotificationButton(
+  id: kJourneyCmdPause,
+  text: 'Pause',
+);
+const kJourneyResumeButton = NotificationButton(
+  id: kJourneyCmdResume,
+  text: 'Resume',
+);
 
 /// Entry point for the isolate that keeps recording GPS to the journey while
 /// the app is backgrounded or the screen is locked, behind a persistent
@@ -50,6 +67,18 @@ class _JourneyRecordTaskHandler extends TaskHandler {
   /// Accepted trail as [lat, lng] pairs — replayed to the UI on re-attach.
   final List<List<double>> _trail = [];
 
+  /// Indexes into [_trail] where a new segment starts (first fix after a
+  /// resume) — the gap into them is not part of the route.
+  final List<int> _breaks = [];
+
+  String? _transportMode;
+  bool _paused = false;
+  int? _pausedAtMs;
+  int _pausedMs = 0;
+
+  /// The next accepted fix is the first after a resume.
+  bool _resumeNext = false;
+
   StreamSubscription<Position>? _sub;
   DateTime _lastFix = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastMoved = DateTime.fromMillisecondsSinceEpoch(0);
@@ -74,11 +103,77 @@ class _JourneyRecordTaskHandler extends TaskHandler {
     _appType = await FlutterForegroundTask.getData<String>(
       key: kJourneyAppType,
     );
-    final transportMode = await FlutterForegroundTask.getData<String>(
+    _transportMode = await FlutterForegroundTask.getData<String>(
       key: kJourneyTransportMode,
     );
-    _filter = JourneyTrackFilter.forTransportMode(transportMode);
+    _filter = JourneyTrackFilter.forTransportMode(_transportMode);
+    _pausedMs =
+        await FlutterForegroundTask.getData<int>(key: kJourneyPausedMs) ?? 0;
+    _pausedAtMs = await FlutterForegroundTask.getData<int>(
+      key: kJourneyPausedAt,
+    );
+    _paused = _pausedAtMs != null;
+    if (!_paused) _listen();
+    _notify();
+  }
+
+  /// Stop taking GPS until resumed (also saves battery while parked up).
+  Future<void> _pause() async {
+    if (_paused) return;
+    _paused = true;
+    _pausedAtMs = DateTime.now().millisecondsSinceEpoch;
+    await _sub?.cancel();
+    _sub = null;
+    await FlutterForegroundTask.saveData(
+      key: kJourneyPausedAt,
+      value: _pausedAtMs!,
+    );
+    _notify();
+    _sendState();
+    unawaited(_flush());
+  }
+
+  Future<void> _resume() async {
+    if (!_paused) return;
+    _paused = false;
+    final at = _pausedAtMs;
+    if (at != null) {
+      _pausedMs += DateTime.now().millisecondsSinceEpoch - at;
+    }
+    _pausedAtMs = null;
+    await FlutterForegroundTask.removeData(key: kJourneyPausedAt);
+    await FlutterForegroundTask.saveData(
+      key: kJourneyPausedMs,
+      value: _pausedMs,
+    );
+    // Fresh filter: the first fix after resuming seeds a new segment rather
+    // than being judged (and distance-counted) against where we paused.
+    _filter = JourneyTrackFilter.forTransportMode(_transportMode);
+    _resumeNext = true;
+    _lastFix = DateTime.now(); // give the stream a moment before the watchdog
     _listen();
+    _notify();
+    _sendState();
+  }
+
+  void _sendState() {
+    FlutterForegroundTask.sendDataToMain({
+      'type': 'state',
+      'paused': _paused,
+      'paused_at': _pausedAtMs,
+      'paused_ms': _pausedMs,
+    });
+  }
+
+  void _notify() {
+    final km = (_distanceM / 1000).toStringAsFixed(2);
+    FlutterForegroundTask.updateService(
+      notificationTitle: _paused ? 'Journey paused' : 'Recording journey',
+      notificationText: _paused ? '$km km · tap Resume to carry on' : '$km km',
+      notificationButtons: [
+        _paused ? kJourneyResumeButton : kJourneyPauseButton,
+      ],
+    );
   }
 
   void _listen() {
@@ -112,14 +207,22 @@ class _JourneyRecordTaskHandler extends TaskHandler {
   }
 
   void _onPosition(Position pos) {
+    if (_paused) return; // a fix already in flight when we paused
     _lastFix = DateTime.now();
     final sample = _filter.add(pos);
 
+    var segmentStart = false;
     if (sample.decision == TrackDecision.moved) {
+      if (_resumeNext) {
+        _resumeNext = false;
+        segmentStart = _trail.isNotEmpty;
+        if (segmentStart) _breaks.add(_trail.length);
+      }
       _lastMoved = _lastFix;
       _distanceM += sample.movedMeters;
       _trail.add([sample.point.latitude, sample.point.longitude]);
       _pending.add({
+        if (segmentStart) 'resumed': true,
         'latitude': sample.point.latitude,
         'longitude': sample.point.longitude,
         'sequence': _seq++,
@@ -143,6 +246,7 @@ class _JourneyRecordTaskHandler extends TaskHandler {
       'distance_m': _distanceM,
       'speed_kmh': sample.speedKmh,
       'points': _trail.length,
+      if (segmentStart) 'segment_start': true,
       // Moving "recently" — drives the HUD so it doesn't say "waiting" while
       // the vehicle is rolling between accepted points.
       'moving':
@@ -162,12 +266,12 @@ class _JourneyRecordTaskHandler extends TaskHandler {
   void onRepeatEvent(DateTime timestamp) {
     // Watchdog: if the stream has gone quiet (provider hiccup, OEM battery
     // saver), re-subscribe rather than silently stop recording.
-    if (DateTime.now().difference(_lastFix).inSeconds >= 12) _listen();
+    if (!_paused && DateTime.now().difference(_lastFix).inSeconds >= 12) {
+      _lastFix = DateTime.now();
+      _listen();
+    }
 
-    FlutterForegroundTask.updateService(
-      notificationTitle: 'Recording journey',
-      notificationText: '${(_distanceM / 1000).toStringAsFixed(2)} km',
-    );
+    _notify();
     if (_pending.isNotEmpty &&
         DateTime.now().difference(_lastFlush).inSeconds >= 10) {
       unawaited(_flush());
@@ -183,8 +287,16 @@ class _JourneyRecordTaskHandler extends TaskHandler {
           'type': 'snapshot',
           'journey_id': _journeyId,
           'trail': _trail,
+          'breaks': _breaks,
           'distance_m': _distanceM,
+          'paused': _paused,
+          'paused_at': _pausedAtMs,
+          'paused_ms': _pausedMs,
         });
+      case kJourneyCmdPause:
+        unawaited(_pause());
+      case kJourneyCmdResume:
+        unawaited(_resume());
       case kJourneyCmdFlush:
         // The UI asks before stopping so the saved journey is complete.
         _flushAll().then(
@@ -194,6 +306,12 @@ class _JourneyRecordTaskHandler extends TaskHandler {
           }),
         );
     }
+  }
+
+  @override
+  void onNotificationButtonPressed(String id) {
+    if (id == kJourneyCmdPause) unawaited(_pause());
+    if (id == kJourneyCmdResume) unawaited(_resume());
   }
 
   @override

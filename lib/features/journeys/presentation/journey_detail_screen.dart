@@ -154,11 +154,16 @@ class JourneyDetailScreen extends ConsumerWidget {
                         children: [
                           travlaVectorTileLayer(),
                           PolylineLayer(
-                            polylines: trailPolylines(
-                              // Raw GPS gets its corners rounded for display;
-                              // a road-snapped path already follows the road.
-                              journey.isMatched ? points : smoothTrail(points),
-                            ),
+                            polylines: journey.isMatched
+                                // A road-snapped path already follows the road.
+                                ? trailPolylines(points)
+                                // Raw GPS: corners rounded for display, and
+                                // any paused gap shown as a dashed connector.
+                                : segmentedTrailPolylines(
+                                    points,
+                                    journey.segmentBreaks,
+                                    smooth: true,
+                                  ),
                           ),
                           MarkerLayer(
                             markers: [

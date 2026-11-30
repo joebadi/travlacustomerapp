@@ -47,6 +47,56 @@ List<Polyline> trailPolylines(
   ];
 }
 
+/// A trail that was paused and resumed: each recorded segment is drawn as a
+/// normal route line, and the gap between them (wherever the user went while
+/// paused) as a faint dashed connector, so it never reads as a driven road.
+/// [breaks] are indexes into [points] where a new segment starts.
+List<Polyline> segmentedTrailPolylines(
+  List<LatLng> points,
+  Iterable<int> breaks, {
+  Color color = JourneyMapStyle.route,
+  double width = 5,
+  bool smooth = false,
+}) {
+  if (points.length < 2) return const [];
+  final cuts = breaks.where((i) => i > 0 && i < points.length).toSet().toList()
+    ..sort();
+  if (cuts.isEmpty) {
+    return trailPolylines(
+      smooth ? smoothTrail(points) : points,
+      color: color,
+      width: width,
+    );
+  }
+  final gaps = <Polyline>[];
+  final lines = <Polyline>[];
+  var from = 0;
+  for (final cut in [...cuts, points.length]) {
+    final seg = points.sublist(from, cut);
+    lines.addAll(
+      trailPolylines(
+        smooth ? smoothTrail(seg) : seg,
+        color: color,
+        width: width,
+      ),
+    );
+    if (cut < points.length) {
+      gaps.add(
+        Polyline(
+          points: [points[cut - 1], points[cut]],
+          strokeWidth: 3,
+          color: const Color(0xFF7C8A84),
+          pattern: StrokePattern.dashed(segments: const [6, 7]),
+          strokeCap: StrokeCap.round,
+        ),
+      );
+    }
+    from = cut;
+  }
+  // Gaps underneath so a resumed segment's line sits on top of them.
+  return [...gaps, ...lines];
+}
+
 /// Rounds off GPS zig-zags for display (Chaikin corner cutting). Endpoints
 /// are kept exactly. Road-snapped paths shouldn't be smoothed — they already
 /// follow real road geometry.

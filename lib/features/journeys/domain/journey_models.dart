@@ -20,6 +20,7 @@ class Journey {
     required this.trail,
     required this.matchedTrail,
     required this.isMatched,
+    this.segmentBreaks = const [],
     required this.isMine,
     required this.visibility,
     required this.shareToken,
@@ -39,6 +40,10 @@ class Journey {
   final String? createdAt;
   final String? vehiclePlate;
   final List<LatLngPoint> trail;
+
+  /// Indexes into [trail] where recording resumed after a pause — the gap
+  /// into each is drawn as a dashed connector, not as part of the route.
+  final List<int> segmentBreaks;
 
   /// Road-snapped path from OSRM map-matching, when available. Prefer this
   /// over [trail] for display so driving journeys follow real roads.
@@ -115,6 +120,13 @@ class Journey {
                   ),
                 )
                 .toList(growable: false)
+          : const [],
+      segmentBreaks: points is List
+          ? [
+              for (var i = 0; i < points.length; i++)
+                if (points[i] is Map && (points[i] as Map)['resumed'] == true)
+                  i,
+            ]
           : const [],
       matchedTrail: _pairs(json['matched_path']),
       isMatched: json['is_matched'] == true,
@@ -331,11 +343,14 @@ class NearbyRoadReport {
           0,
       description: json['description']?.toString(),
       verificationLabel: json['verification_label']?.toString(),
-      media: media is List
+      media: media is List && media.isNotEmpty
           ? media
                 .whereType<Map>()
                 .map((m) => ReportMedia.fromJson(m.cast<String, dynamic>()))
                 .toList(growable: false)
+          // Older pins only carry a single photo_url — still show it.
+          : (json['photo_url']?.toString().isNotEmpty ?? false)
+          ? [ReportMedia(kind: 'PHOTO', url: json['photo_url'].toString())]
           : const [],
     );
   }

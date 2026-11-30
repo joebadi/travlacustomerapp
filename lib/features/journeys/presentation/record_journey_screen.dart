@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -104,6 +105,21 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
 
   _Follow _follow = _Follow.follow;
 
+  // Zooming in or out keeps you centred; only a pan hands the camera to the
+  // user, and it comes back by itself after a few seconds of not touching.
+  double? _lastZoom;
+  _Follow _followBeforeFree = _Follow.follow;
+  Timer? _recenterTimer;
+  static const _recenterAfter = Duration(seconds: 8);
+
+  // Pause: the service stops taking GPS, paused time is left off the clock,
+  // and recording resumes as a new segment (the gap is drawn dashed and not
+  // counted towards distance).
+  bool _paused = false;
+  int? _pausedAtMs;
+  int _pausedMs = 0;
+  final Set<int> _breaks = {};
+
   Completer<Map<dynamic, dynamic>>? _snapshotWaiter;
   Completer<bool>? _flushWaiter;
 
@@ -136,6 +152,7 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
     FlutterForegroundTask.removeTaskDataCallback(_onServiceData);
     WakelockPlus.disable();
     _ticker?.cancel();
+    _recenterTimer?.cancel();
     _glide.dispose();
     _head.dispose();
     // Deliberately NOT stopping the service here: if this screen is torn down
@@ -300,7 +317,62 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
               ),
         );
     }
+    final breaks = data['breaks'];
+    if (breaks is List) {
+      _breaks
+        ..clear()
+        ..addAll(breaks.whereType<num>().map((e) => e.toInt()));
+    }
     _distanceM = (data['distance_m'] as num?)?.toDouble() ?? _distanceM;
+    _applyPauseState(data);
+  }
+
+  void _applyPauseState(Map<dynamic, dynamic> data) {
+    if (!data.containsKey('paused')) return;
+    _paused = data['paused'] == true;
+    _pausedAtMs = (data['paused_at'] as num?)?.toInt();
+    _pausedMs = (data['paused_ms'] as num?)?.toInt() ?? _pausedMs;
+    _elapsed = _movingSeconds;
+  }
+
+  /// Time on the move: wall-clock since start minus every pause.
+  int get _movingSeconds {
+    final started = _startedAt;
+    if (started == null) return 0;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    var ms = nowMs - started.millisecondsSinceEpoch - _pausedMs;
+    final at = _pausedAtMs;
+    if (at != null) ms -= nowMs - at;
+    return math.max(0, ms ~/ 1000);
+  }
+
+  void _togglePause() {
+    if (_busy || !_recording) return;
+    final pausing = !_paused;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    HapticFeedback.mediumImpact();
+    _glide.stop();
+    setState(() {
+      if (pausing) {
+        _paused = true;
+        _pausedAtMs = now;
+        _moving = false;
+        _speed = null;
+      } else {
+        final at = _pausedAtMs;
+        if (at != null) _pausedMs += now - at;
+        _paused = false;
+        _pausedAtMs = null;
+        // Fresh GPS hint until the restarted stream delivers.
+        _lastFixAt = null;
+        _lastAcceptedAt = null;
+      }
+      _elapsed = _movingSeconds;
+    });
+    // The service confirms with a 'state' message (authoritative totals).
+    FlutterForegroundTask.sendDataToTask({
+      'cmd': pausing ? kJourneyCmdPause : kJourneyCmdResume,
+    });
   }
 
   void _beginTicker() {
@@ -308,7 +380,7 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
     void tick() {
       final started = _startedAt;
       if (mounted && started != null) {
-        setState(() => _elapsed = DateTime.now().difference(started).inSeconds);
+        setState(() => _elapsed = _movingSeconds);
       }
     }
 
@@ -338,10 +410,11 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
 
   /// Locate button: free → follow (north up) → heading-up → follow …
   void _cycleFollow() {
+    _recenterTimer?.cancel();
     final head = _head.value;
     setState(() {
       _follow = switch (_follow) {
-        _Follow.free => _Follow.follow,
+        _Follow.free => _followBeforeFree,
         _Follow.follow => _Follow.headingUp,
         _Follow.headingUp => _Follow.follow,
       };
@@ -353,6 +426,42 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
     } else {
       _mapController.moveAndRotate(head.point, zoom, -(head.bearing ?? 0));
     }
+  }
+
+  /// Map camera moved. Zoom gestures keep the puck centred (follow survives);
+  /// a pan hands the camera over and schedules an automatic re-centre.
+  void _onMapMoved(MapCamera camera, bool hasGesture) {
+    final last = _lastZoom;
+    final zoomed = last != null && (camera.zoom - last).abs() > 1e-6;
+    _lastZoom = camera.zoom;
+    if (!hasGesture) return;
+    if (_follow != _Follow.free) {
+      final head = _head.value;
+      if (zoomed && head != null) {
+        _mapController.moveAndRotate(head.point, camera.zoom, camera.rotation);
+        return;
+      }
+      _followBeforeFree = _follow;
+      setState(() => _follow = _Follow.free);
+    }
+    _recenterTimer?.cancel();
+    _recenterTimer = Timer(_recenterAfter, () {
+      if (mounted && _follow == _Follow.free) _recenter();
+    });
+  }
+
+  /// Back to following, at the current zoom.
+  void _recenter() {
+    _recenterTimer?.cancel();
+    final head = _head.value;
+    setState(() => _follow = _followBeforeFree);
+    if (!_mapReady || head == null) return;
+    final rotation = _follow == _Follow.headingUp ? -(head.bearing ?? 0) : 0.0;
+    _mapController.moveAndRotate(
+      head.point,
+      _mapController.camera.zoom,
+      rotation,
+    );
   }
 
   /// Start the foreground recording service, handing it the points endpoint +
@@ -412,6 +521,7 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
       serviceTypes: [ForegroundServiceTypes.location],
       notificationTitle: 'Recording journey',
       notificationText: '0.00 km',
+      notificationButtons: const [kJourneyPauseButton],
       callback: journeyRecordCallback,
     );
     if (result is ServiceRequestFailure) {
@@ -425,6 +535,8 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
       kJourneyActiveId,
       kJourneyActiveTitle,
       kJourneyStartedAt,
+      kJourneyPausedAt,
+      kJourneyPausedMs,
     ]) {
       try {
         await FlutterForegroundTask.removeData(key: key);
@@ -467,6 +579,9 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
           setState(() => _applySnapshot(data));
         }
         return;
+      case 'state':
+        if (_recording) setState(() => _applyPauseState(data));
+        return;
       case 'flushed':
         final waiter = _flushWaiter;
         if (waiter != null && !waiter.isCompleted) {
@@ -479,6 +594,7 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
   }
 
   void _onFix(Map<dynamic, dynamic> data) {
+    if (_paused) return; // a fix that was in flight as we paused
     final now = DateTime.now();
     final decision = data['decision']?.toString();
     _lastFixAt = now;
@@ -495,6 +611,9 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
     _lastAcceptedAt = now;
 
     if (decision == 'moved') {
+      if (data['segment_start'] == true && _trail.isNotEmpty) {
+        _breaks.add(_trail.length);
+      }
       _trail.add(anchor);
       // The service is the source of truth — if we missed fixes while
       // paused, re-sync the whole trail.
@@ -588,6 +707,7 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
 
   /// What the HUD should say about GPS / movement, or null when all is well.
   String? get _gpsHint {
+    if (_paused) return null;
     final now = DateTime.now();
     if (_lastFixAt == null) return 'Getting a GPS fix…';
     final accepted = _lastAcceptedAt;
@@ -605,7 +725,30 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
   Future<void> _stop() async {
     if (_busy) return;
     if (_hasRealTrail) {
-      await _saveAndLeave();
+      final save = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Finish this journey?'),
+          content: Text(
+            '${(_distanceM / 1000).toStringAsFixed(2)} km in '
+            '${_hms(_elapsed)}. It will be saved to My journeys.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(c).pop(false),
+              child: Text(_paused ? 'Stay paused' : 'Keep recording'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.forest700,
+              ),
+              onPressed: () => Navigator.of(c).pop(true),
+              child: const Text('Finish & save'),
+            ),
+          ],
+        ),
+      );
+      if (save == true) await _saveAndLeave();
       return;
     }
     final action = await _askNoMovement();
@@ -757,10 +900,10 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
                       : _titleCtrl.text.trim(),
                   overflow: TextOverflow.ellipsis,
                 ),
-                actions: const [
+                actions: [
                   Padding(
-                    padding: EdgeInsets.only(right: 14),
-                    child: _RecDot(),
+                    padding: const EdgeInsets.only(right: 14),
+                    child: _paused ? const _PausedChip() : const _RecDot(),
                   ),
                 ],
               ),
@@ -896,17 +1039,23 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
             initialZoom: 16,
             maxZoom: 19,
             onMapReady: () => _mapReady = true,
-            // Any drag / pinch / rotate hands the camera to the user until
-            // they tap the locate button again (taps on pins don't count).
-            onPositionChanged: (_, hasGesture) {
-              if (hasGesture && _follow != _Follow.free) {
-                setState(() => _follow = _Follow.free);
-              }
-            },
+            // While following, pinch zooms about the puck (no pinch-pan or
+            // twist), so zooming never knocks you off centre; a one-finger
+            // pan still lets you look around (see _onMapMoved).
+            interactionOptions: InteractionOptions(
+              flags: _follow == _Follow.free
+                  ? InteractiveFlag.all
+                  : InteractiveFlag.all &
+                        ~InteractiveFlag.pinchMove &
+                        ~InteractiveFlag.rotate,
+            ),
+            onPositionChanged: _onMapMoved,
           ),
           children: [
             travlaVectorTileLayer(),
-            PolylineLayer(polylines: trailPolylines(List.of(_trail))),
+            PolylineLayer(
+              polylines: segmentedTrailPolylines(List.of(_trail), _breaks),
+            ),
             if (_trail.isNotEmpty)
               MarkerLayer(
                 markers: [journeyEndpointMarker(_trail.first, start: true)],
@@ -920,11 +1069,11 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
                 final acc = _accuracy;
                 return Stack(
                   children: [
-                    if (_moving && _trail.isNotEmpty)
+                    if (_moving && !_paused && _trail.isNotEmpty)
                       PolylineLayer(
                         polylines: trailPolylines([_trail.last, head.point]),
                       ),
-                    if (acc != null && acc > 8 && acc < 80)
+                    if (!_paused && acc != null && acc > 8 && acc < 80)
                       CircleLayer(
                         circles: [
                           CircleMarker(
@@ -945,7 +1094,12 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
                           point: head.point,
                           width: 30,
                           height: 30,
-                          child: LivePuck(bearing: head.bearing),
+                          child: LivePuck(
+                            bearing: _paused ? null : head.bearing,
+                            color: _paused
+                                ? const Color(0xFF8A9590)
+                                : JourneyMapStyle.live,
+                          ),
                         ),
                       ],
                     ),
@@ -1004,6 +1158,40 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
                     ],
                   ],
                 ),
+                if (_paused) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF4DB),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(
+                          Icons.pause_circle_filled_rounded,
+                          size: 16,
+                          color: Color(0xFFB7791F),
+                        ),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Paused — your trail and time are on hold. '
+                            'Tap Resume to carry on.',
+                            style: TextStyle(
+                              color: Color(0xFF7A4E0B),
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 if (hint != null) ...[
                   const SizedBox(height: 8),
                   Row(
@@ -1035,16 +1223,18 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
             ),
           ),
         ),
+        // Locate / follow-mode button, above the dock.
         Positioned(
-          right: 14,
-          bottom: 88,
+          right: 16,
+          bottom: _dockInset + _dockHeight + 14,
           child: FloatingActionButton.small(
             heroTag: 'record-locate',
             tooltip: switch (_follow) {
-              _Follow.free => 'Follow me',
+              _Follow.free => 'Re-centre',
               _Follow.follow => 'Face my direction',
               _Follow.headingUp => 'North up',
             },
+            elevation: 3,
             backgroundColor: AppColors.white,
             foregroundColor: _follow == _Follow.free
                 ? AppColors.ink
@@ -1057,39 +1247,104 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
             }),
           ),
         ),
+        // Looking around? A clear way back (it also happens by itself).
+        if (_follow == _Follow.free)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: _dockInset + _dockHeight + 18,
+            child: Center(
+              child: Material(
+                color: AppColors.ink,
+                shape: const StadiumBorder(),
+                elevation: 3,
+                child: InkWell(
+                  customBorder: const StadiumBorder(),
+                  onTap: _recenter,
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.navigation_rounded,
+                          size: 15,
+                          color: Colors.white,
+                        ),
+                        SizedBox(width: 6),
+                        Text(
+                          'Re-centre',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         Positioned(
-          bottom: 20,
           left: 16,
           right: 16,
-          child: Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _dropTag,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(52),
-                    backgroundColor: AppColors.white,
-                  ),
-                  icon: const Icon(Icons.add_location_alt_outlined),
-                  label: const Text('Drop pin'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: _busy ? null : _stop,
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(52),
-                    backgroundColor: AppColors.danger,
-                  ),
-                  icon: const Icon(Icons.stop_rounded),
-                  label: const Text('Stop & save'),
-                ),
-              ),
-            ],
-          ),
+          bottom: _dockInset,
+          child: _controlDock(),
         ),
       ],
+    );
+  }
+
+  /// Dock sits 16 px above the system gesture bar / nav buttons.
+  double get _dockInset => 16 + MediaQuery.paddingOf(context).bottom;
+
+  /// Approximate dock height, for placing controls just above it.
+  static const double _dockHeight = 106;
+
+  /// Drop pin · Pause/Resume · Finish — the one place recording is driven
+  /// from. Pause is the big centre control; the destructive Finish sits at
+  /// the far edge, away from it.
+  Widget _controlDock() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: .16),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: _DockAction(
+              icon: Icons.add_location_alt_rounded,
+              label: 'Drop pin',
+              tint: AppColors.orange,
+              onTap: _busy ? null : _dropTag,
+            ),
+          ),
+          _PauseResumeButton(
+            paused: _paused,
+            onTap: _busy ? null : _togglePause,
+          ),
+          Expanded(
+            child: _DockAction(
+              icon: Icons.stop_rounded,
+              label: _busy ? 'Saving…' : 'Finish',
+              tint: AppColors.danger,
+              onTap: _busy ? null : _stop,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1150,6 +1405,219 @@ class _RecDotState extends State<_RecDot> with SingleTickerProviderStateMixin {
       decoration: const BoxDecoration(
         color: AppColors.danger,
         shape: BoxShape.circle,
+      ),
+    ),
+  );
+}
+
+/// A side action in the control dock: tinted round icon over a label.
+class _DockAction extends StatelessWidget {
+  const _DockAction({
+    required this.icon,
+    required this.label,
+    required this.tint,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color tint;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    return Semantics(
+      button: true,
+      label: label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Opacity(
+          opacity: enabled ? 1 : .45,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 50,
+                  height: 50,
+                  decoration: BoxDecoration(
+                    color: tint.withValues(alpha: .11),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: tint.withValues(alpha: .22)),
+                  ),
+                  child: Icon(icon, color: tint, size: 25),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    color: AppColors.ink,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The big centre control. Recording: dark, with a pause glyph. Paused: the
+/// brand green with a play glyph and a soft pulse, so it's obvious the
+/// journey is waiting on you.
+class _PauseResumeButton extends StatefulWidget {
+  const _PauseResumeButton({required this.paused, required this.onTap});
+
+  final bool paused;
+  final VoidCallback? onTap;
+
+  @override
+  State<_PauseResumeButton> createState() => _PauseResumeButtonState();
+}
+
+class _PauseResumeButtonState extends State<_PauseResumeButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.paused) _pulse.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PauseResumeButton old) {
+    super.didUpdateWidget(old);
+    if (widget.paused && !_pulse.isAnimating) {
+      _pulse.repeat();
+    } else if (!widget.paused && _pulse.isAnimating) {
+      _pulse
+        ..stop()
+        ..value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final paused = widget.paused;
+    final colors = paused
+        ? const [Color(0xFF12A473), AppColors.forest700]
+        : const [Color(0xFF26342E), AppColors.ink];
+    final label = paused ? 'Resume' : 'Pause';
+    return Semantics(
+      button: true,
+      label: paused ? 'Resume journey' : 'Pause journey',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 66,
+              height: 66,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  if (paused)
+                    AnimatedBuilder(
+                      animation: _pulse,
+                      builder: (_, _) => Container(
+                        width: 58 + 10 * _pulse.value,
+                        height: 58 + 10 * _pulse.value,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: const Color(
+                            0xFF12A473,
+                          ).withValues(alpha: .28 * (1 - _pulse.value)),
+                        ),
+                      ),
+                    ),
+                  Material(
+                    shape: const CircleBorder(),
+                    clipBehavior: Clip.antiAlias,
+                    elevation: 4,
+                    shadowColor: colors.last.withValues(alpha: .5),
+                    child: Ink(
+                      width: 58,
+                      height: 58,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: colors,
+                        ),
+                      ),
+                      child: InkWell(
+                        onTap: widget.onTap,
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 180),
+                          transitionBuilder: (child, a) =>
+                              ScaleTransition(scale: a, child: child),
+                          child: Icon(
+                            paused
+                                ? Icons.play_arrow_rounded
+                                : Icons.pause_rounded,
+                            key: ValueKey(paused),
+                            color: Colors.white,
+                            size: 32,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: TextStyle(
+                color: paused ? AppColors.forest700 : AppColors.ink,
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// App-bar marker while paused (replaces the pulsing red REC dot).
+class _PausedChip extends StatelessWidget {
+  const _PausedChip();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFF4DB),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: const Color(0xFFF0C46A)),
+    ),
+    child: const Text(
+      'PAUSED',
+      style: TextStyle(
+        color: Color(0xFF7A4E0B),
+        fontSize: 10,
+        fontWeight: FontWeight.w900,
+        letterSpacing: .6,
       ),
     ),
   );
