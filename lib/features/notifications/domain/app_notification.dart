@@ -77,6 +77,9 @@ String? nativeNotificationPath(String? actionUrl) {
   if (path == '/fleet' || path == '/more/fleet') {
     return '/more/fleet$query';
   }
+  if (path == '/driving' || path == '/more/driving') {
+    return '/more/driving$query';
+  }
   if (path == '/fleet/requests' || path == '/more/fleet/requests') {
     return '/more/fleet/requests$query';
   }

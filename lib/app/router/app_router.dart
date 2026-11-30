@@ -23,6 +23,7 @@ import 'package:travla_customer_app/features/stolen/presentation/report_sighting
 import 'package:travla_customer_app/features/stolen/presentation/report_tip_screen.dart';
 import 'package:travla_customer_app/features/forum/presentation/forum_thread_screen.dart';
 import 'package:travla_customer_app/features/forum/presentation/new_thread_screen.dart';
+import 'package:travla_customer_app/features/driving/presentation/driving_screen.dart';
 import 'package:travla_customer_app/features/fleet/presentation/fleet_rollout_gate.dart';
 import 'package:travla_customer_app/features/fleet/presentation/fleet_screen.dart';
 import 'package:travla_customer_app/features/fleet/presentation/guided_create_org_screen.dart';
@@ -368,6 +369,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                         ],
                       ),
                     ],
+                  ),
+                  // The driver's own Fleet view — not behind the rollout gate.
+                  GoRoute(
+                    path: 'driving',
+                    builder: (context, state) => const DrivingScreen(),
                   ),
                   GoRoute(
                     path: 'fleet',

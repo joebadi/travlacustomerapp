@@ -13,6 +13,11 @@ void main() {
     );
   });
 
+  test('driver invitations open the native Driving screen', () {
+    expect(nativeNotificationPath('/more/driving'), '/more/driving');
+    expect(nativeNotificationPath('/driving'), '/more/driving');
+  });
+
   test('fleet consent notifications open the native owner inbox', () {
     expect(
       nativeNotificationPath('/more/fleet/requests'),

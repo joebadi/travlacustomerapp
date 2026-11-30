@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:travla_customer_app/app/theme/app_colors.dart';
 import 'package:travla_customer_app/core/auth/auth_controller.dart';
 import 'package:travla_customer_app/core/network/api_failure.dart';
+import 'package:travla_customer_app/features/driving/presentation/driving_home_card.dart';
 import 'package:travla_customer_app/features/drivers_license/data/drivers_license_repository.dart';
 import 'package:travla_customer_app/features/drivers_license/domain/drivers_license.dart';
 import 'package:travla_customer_app/features/home/presentation/dashboard_header_actions.dart';
@@ -84,6 +85,7 @@ class HomeScreen extends ConsumerWidget {
                     const SizedBox(height: 16),
                   ],
 
+                  const DrivingHomeCard(),
                   if (snapshot != null && snapshot.vehicles.isNotEmpty)
                     _ReadinessSection(snapshot: snapshot),
 

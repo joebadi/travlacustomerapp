@@ -507,6 +507,12 @@ delivery phases and release gates. This checklist remains a mobile scope summary
   them as they are built.
 - [ ] Fleet renewal planning and wallet-funding prompts.
 - [ ] Fleet notifications and action desk.
+- [x] 🧪 Driving (2026-11-30, `lib/features/driving/`, `/more/driving`): a
+  roster driver invited by a fleet (matched on their verified phone) accepts
+  or declines, sees assigned vehicles, and shows the vehicle's fuel card as a
+  QR at the pump (`qr_flutter`); pump authorisation codes arrive as
+  notifications. Not behind the Fleet rollout gate; a home card appears only
+  for invited or linked drivers.
 - [ ] Later: fleet journeys, approved routes and deviation alerts.
 
 ### Phase 10 — Journeys and vehicle tracking
