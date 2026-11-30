@@ -144,7 +144,11 @@ void main() {
     );
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    final submit = find.widgetWithText(FilledButton, 'Drop pin');
+    // FilledButton.icon builds a private subclass, so match by `is`.
+    final submit = find.ancestor(
+      of: find.text('Drop pin'),
+      matching: find.byWidgetPredicate((w) => w is FilledButton),
+    );
     expect(tester.widget<FilledButton>(submit).onPressed, isNull);
     await tester.tap(find.text('Pothole'));
     await tester.pumpAndSettle();

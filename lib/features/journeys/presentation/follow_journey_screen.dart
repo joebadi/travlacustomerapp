@@ -63,10 +63,9 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen>
   List<NearbyRoadReport> _journeyPins = const [];
 
   // Smooth puck: glide between fixes instead of jumping.
-  late final AnimationController _glide = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-  )..addListener(_onGlide);
+  // Created in initState, never lazily: first touching it in dispose() would
+  // create a ticker on a deactivated element.
+  late final AnimationController _glide;
   final ValueNotifier<({LatLng point, double? bearing})?> _head = ValueNotifier(
     null,
   );
@@ -86,6 +85,10 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen>
   @override
   void initState() {
     super.initState();
+    _glide = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..addListener(_onGlide);
     WakelockPlus.enable();
     _configureTts();
     WidgetsBinding.instance.addPostFrameCallback((_) => _init());

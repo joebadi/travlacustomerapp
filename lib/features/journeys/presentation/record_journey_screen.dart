@@ -984,22 +984,19 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
     return Stack(
       children: [
         FlutterMap(
+          // Own key: otherwise Flutter reuses the "Preparing your journey"
+          // map element here and swaps the controller onto it, which leaves
+          // flutter_map's gesture state unregistered with _mapController.
+          key: const ValueKey('record-map'),
           mapController: _mapController,
           options: MapOptions(
             initialCenter: center,
             initialZoom: 16,
             maxZoom: 19,
             onMapReady: () => _mapReady = true,
-            // While following, pinch zooms about the puck (no pinch-pan or
-            // twist), so zooming never knocks you off centre; a one-finger
-            // pan still lets you look around (see _onMapMoved).
-            interactionOptions: InteractionOptions(
-              flags: _follow == _Follow.free
-                  ? InteractiveFlag.all
-                  : InteractiveFlag.all &
-                        ~InteractiveFlag.pinchMove &
-                        ~InteractiveFlag.rotate,
-            ),
+            // Interaction flags stay constant: changing them on a live map
+            // re-wires flutter_map's gesture handling mid-session (and broke
+            // the screen). Zoom-keeps-you-centred lives in _onMapMoved.
             onPositionChanged: _onMapMoved,
           ),
           children: [
@@ -1336,10 +1333,16 @@ class _RecDot extends StatefulWidget {
 }
 
 class _RecDotState extends State<_RecDot> with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1100),
-  )..repeat(reverse: true);
+  late final AnimationController _c;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..repeat(reverse: true);
+  }
 
   @override
   void dispose() {
@@ -1434,14 +1437,17 @@ class _PauseResumeButton extends StatefulWidget {
 
 class _PauseResumeButtonState extends State<_PauseResumeButton>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1400),
-  );
+  // Created eagerly: a lazy controller first touched in dispose() would
+  // create a ticker on a deactivated element and corrupt the tree.
+  late final AnimationController _pulse;
 
   @override
   void initState() {
     super.initState();
+    _pulse = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    );
     if (widget.paused) _pulse.repeat();
   }
 
@@ -1473,77 +1479,82 @@ class _PauseResumeButtonState extends State<_PauseResumeButton>
     return Semantics(
       button: true,
       label: paused ? 'Resume journey' : 'Pause journey',
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 66,
-              height: 66,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  if (paused)
-                    AnimatedBuilder(
-                      animation: _pulse,
-                      builder: (_, _) => Container(
-                        width: 58 + 10 * _pulse.value,
-                        height: 58 + 10 * _pulse.value,
+      // The whole control (circle + label) is one tap target.
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 66,
+                height: 66,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    if (paused)
+                      AnimatedBuilder(
+                        animation: _pulse,
+                        builder: (_, _) => Container(
+                          width: 58 + 10 * _pulse.value,
+                          height: 58 + 10 * _pulse.value,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: const Color(
+                              0xFF12A473,
+                            ).withValues(alpha: .28 * (1 - _pulse.value)),
+                          ),
+                        ),
+                      ),
+                    Material(
+                      shape: const CircleBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      elevation: 4,
+                      shadowColor: colors.last.withValues(alpha: .5),
+                      child: Ink(
+                        width: 58,
+                        height: 58,
                         decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: const Color(
-                            0xFF12A473,
-                          ).withValues(alpha: .28 * (1 - _pulse.value)),
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: colors,
+                          ),
                         ),
-                      ),
-                    ),
-                  Material(
-                    shape: const CircleBorder(),
-                    clipBehavior: Clip.antiAlias,
-                    elevation: 4,
-                    shadowColor: colors.last.withValues(alpha: .5),
-                    child: Ink(
-                      width: 58,
-                      height: 58,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: colors,
-                        ),
-                      ),
-                      child: InkWell(
-                        onTap: widget.onTap,
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 180),
-                          transitionBuilder: (child, a) =>
-                              ScaleTransition(scale: a, child: child),
-                          child: Icon(
-                            paused
-                                ? Icons.play_arrow_rounded
-                                : Icons.pause_rounded,
-                            key: ValueKey(paused),
-                            color: Colors.white,
-                            size: 32,
+                        child: InkWell(
+                          onTap: widget.onTap,
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 180),
+                            transitionBuilder: (child, a) =>
+                                ScaleTransition(scale: a, child: child),
+                            child: Icon(
+                              paused
+                                  ? Icons.play_arrow_rounded
+                                  : Icons.pause_rounded,
+                              key: ValueKey(paused),
+                              color: Colors.white,
+                              size: 32,
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                color: paused ? AppColors.forest700 : AppColors.ink,
-                fontSize: 12,
-                fontWeight: FontWeight.w900,
+              const SizedBox(height: 2),
+              Text(
+                label,
+                style: TextStyle(
+                  color: paused ? AppColors.forest700 : AppColors.ink,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
