@@ -86,6 +86,14 @@ String? nativeNotificationPath(String? actionUrl) {
   if (path == '/fleet/map' || path == '/fleet/vehicles') {
     return '/more/fleet';
   }
+  // Billing lives on the web; in the app open the company (it shows the
+  // billing banner and a link to the web Billing tab).
+  if (path == '/fleet/billing') {
+    final org = uri.queryParameters['org'] ?? '';
+    return RegExp(r'^[A-Za-z0-9-]+$').hasMatch(org)
+        ? '/more/fleet/$org'
+        : '/more/fleet';
+  }
 
   final fleetTracking = RegExp(
     r'^/(?:more/)?fleet/([^/]+)/tracking$',

@@ -29,6 +29,14 @@ void main() {
     );
   });
 
+  test('fleet billing notifications open the company in the app', () {
+    expect(
+      nativeNotificationPath('/fleet/billing?org=org-1'),
+      '/more/fleet/org-1',
+    );
+    expect(nativeNotificationPath('/fleet/billing?org=../x'), '/more/fleet');
+  });
+
   test('known organisation Fleet destinations remain organisation scoped', () {
     expect(
       nativeNotificationPath('/fleet/org-1/tracking'),

@@ -60,6 +60,22 @@ class _FleetOrgScreenState extends ConsumerState<FleetOrgScreen> {
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
             children: [
               _RoleBanner(detail: detail),
+              if (detail.subscription != null &&
+                  detail.subscription!.status != 'ACTIVE') ...[
+                const SizedBox(height: 12),
+                _BillingBanner(
+                  subscription: detail.subscription!,
+                  isOwner: detail.myRole == 'OWNER',
+                  onOpenBilling: () => _openWebHandoff(
+                    FleetWebHandoff(
+                      key: 'billing',
+                      title: 'Fleet billing',
+                      description: '',
+                      path: '/fleet/billing?org=$organisationId',
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               _SectionPicker(
                 selected: _section,
@@ -1440,4 +1456,65 @@ class _Label extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// Shown while the company's Fleet plan is unpaid. Plans are managed on the
+/// web (Fleet → Billing) for now.
+class _BillingBanner extends StatelessWidget {
+  const _BillingBanner({
+    required this.subscription,
+    required this.isOwner,
+    required this.onOpenBilling,
+  });
+
+  final FleetSubscription subscription;
+  final bool isOwner;
+  final VoidCallback onOpenBilling;
+
+  @override
+  Widget build(BuildContext context) {
+    final lapsed = subscription.readOnly;
+    final tone = lapsed ? AppColors.danger : const Color(0xFFB45309);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: tone.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: tone.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            lapsed
+                ? 'Read-only: Fleet subscription lapsed'
+                : 'Fleet payment failed',
+            style: TextStyle(fontWeight: FontWeight.w800, color: tone),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            lapsed
+                ? 'Changes are paused and fuel cards are blocked until the '
+                      '${subscription.planName} plan is paid.'
+                : 'Top up the wallet so the next attempt succeeds, or the '
+                      'company will become read-only.',
+            style: const TextStyle(color: AppColors.ink, height: 1.35),
+          ),
+          if (isOwner) ...[
+            const SizedBox(height: 10),
+            OutlinedButton(
+              onPressed: onOpenBilling,
+              child: const Text('Open billing on the web'),
+            ),
+          ] else ...[
+            const SizedBox(height: 6),
+            const Text(
+              'Ask the company owner to pay.',
+              style: TextStyle(color: AppColors.muted),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }

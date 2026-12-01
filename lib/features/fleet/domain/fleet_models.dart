@@ -1203,6 +1203,7 @@ class FleetOrgDetail {
     required this.members,
     required this.vehicles,
     required this.regionCount,
+    this.subscription,
   });
 
   final String id;
@@ -1220,6 +1221,9 @@ class FleetOrgDetail {
   final List<OrgMember> members;
   final List<OrgVehicle> vehicles;
   final int regionCount;
+
+  /// Plan + billing state; absent from older servers.
+  final FleetSubscription? subscription;
 
   factory FleetOrgDetail.fromJson(Map<String, dynamic> json) {
     final fuel = json['fuel'];
@@ -1251,6 +1255,51 @@ class FleetOrgDetail {
       members: mapList(json['members'], OrgMember.fromJson),
       vehicles: mapList(json['vehicles'], OrgVehicle.fromJson),
       regionCount: regions is List ? regions.length : 0,
+      subscription: json['subscription'] is Map
+          ? FleetSubscription.fromJson(
+              (json['subscription'] as Map).cast<String, dynamic>(),
+            )
+          : null,
+    );
+  }
+}
+
+/// The company's Fleet plan (priced by fleet size) and billing state.
+class FleetSubscription {
+  const FleetSubscription({
+    required this.planName,
+    required this.status,
+    required this.readOnly,
+    required this.vehicleCount,
+    this.vehicleLimit,
+    this.currentPeriodEnd,
+  });
+
+  final String planName;
+
+  /// ACTIVE | PAST_DUE | LAPSED.
+  final String status;
+
+  /// Lapsed: changes are refused and fuel cards are blocked.
+  final bool readOnly;
+  final int vehicleCount;
+  final int? vehicleLimit;
+  final DateTime? currentPeriodEnd;
+
+  bool get atVehicleLimit =>
+      vehicleLimit != null && vehicleCount >= vehicleLimit!;
+
+  factory FleetSubscription.fromJson(Map<String, dynamic> json) {
+    final plan = json['plan'];
+    return FleetSubscription(
+      planName: plan is Map ? plan['name']?.toString() ?? 'Free' : 'Free',
+      status: json['status']?.toString() ?? 'ACTIVE',
+      readOnly: json['read_only'] == true,
+      vehicleCount: (json['vehicle_count'] as num?)?.toInt() ?? 0,
+      vehicleLimit: (json['vehicle_limit'] as num?)?.toInt(),
+      currentPeriodEnd: DateTime.tryParse(
+        json['current_period_end']?.toString() ?? '',
+      ),
     );
   }
 }

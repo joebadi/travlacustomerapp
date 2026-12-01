@@ -123,16 +123,20 @@ class DrivingFuelCard {
     required this.lastFour,
     this.cardNumber,
     this.qrPayload,
+    this.blocked = false,
   });
 
   final String status;
   final String lastFour;
 
+  /// The company's Fleet plan is unpaid: the card can't be used.
+  final bool blocked;
+
   /// Present only while the card is ACTIVE (presentable at the pump).
   final String? cardNumber;
   final String? qrPayload;
 
-  bool get isActive => status == 'ACTIVE' && cardNumber != null;
+  bool get isActive => status == 'ACTIVE' && !blocked && cardNumber != null;
 
   factory DrivingFuelCard.fromJson(Map<String, dynamic> json) {
     return DrivingFuelCard(
@@ -140,6 +144,7 @@ class DrivingFuelCard {
       lastFour: '${json['last_four'] ?? ''}',
       cardNumber: json['card_number']?.toString(),
       qrPayload: json['qr_payload']?.toString(),
+      blocked: json['blocked'] == true,
     );
   }
 }

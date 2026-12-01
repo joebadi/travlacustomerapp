@@ -69,6 +69,18 @@ void main() {
     );
   });
 
+  test('a card blocked by an unpaid Fleet plan is not presentable', () {
+    final card = DrivingFuelCard.fromJson({
+      'status': 'ACTIVE',
+      'last_four': '9012',
+      'card_number': null,
+      'qr_payload': null,
+      'blocked': true,
+    });
+    expect(card.blocked, isTrue);
+    expect(card.isActive, isFalse);
+  });
+
   testWidgets('shows the invitation and the assigned vehicle', (tester) async {
     await _pump(tester, const DrivingScreen(), _overview(invite: true));
     await tester.pumpAndSettle();

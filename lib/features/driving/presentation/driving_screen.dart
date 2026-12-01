@@ -368,6 +368,12 @@ class _VehicleTile extends StatelessWidget {
               'No fuel card issued for this vehicle.',
               style: TextStyle(color: AppColors.muted),
             )
+          else if (card.blocked)
+            Text(
+              'Fuel card •••• ${card.lastFour} is blocked because the '
+              "company's Fleet plan is unpaid. Ask your fleet manager.",
+              style: const TextStyle(color: AppColors.danger),
+            )
           else if (!card.isActive)
             Text(
               'Fuel card •••• ${card.lastFour} is suspended. Ask your fleet '
