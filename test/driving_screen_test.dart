@@ -28,6 +28,7 @@ DrivingOverview _overview({bool invite = false, String cardStatus = 'ACTIVE'}) {
         'vehicles': [
           {
             'id': 'ov1',
+            'vehicle_id': 'v1',
             'plate_number': 'ABC123DE',
             'make': 'Toyota',
             'model': 'Hiace',
@@ -61,6 +62,7 @@ void main() {
     final vehicle = data.assignments.single.vehicles.single;
     expect(vehicle.title, 'Toyota Hiace');
     expect(vehicle.fuelCard!.isActive, isTrue);
+    expect(vehicle.vehicleId, 'v1');
     expect(
       _overview(
         cardStatus: 'SUSPENDED',
@@ -90,6 +92,14 @@ void main() {
     expect(find.text('Umbrella Corp'), findsOneWidget);
     expect(find.text('ABC123DE'), findsOneWidget);
     expect(find.text('Show fuel card •••• 9012'), findsOneWidget);
+    expect(find.text('Record a trip', skipOffstage: false), findsOneWidget);
+    expect(
+      find.text(
+        'Trips you record in this vehicle are shared with Umbrella Corp.',
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('the fuel card opens as a scannable QR with its number', (

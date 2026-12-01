@@ -71,6 +71,7 @@ class DrivingAssignment {
 class DrivingVehicle {
   const DrivingVehicle({
     required this.id,
+    this.vehicleId,
     this.plateNumber,
     this.make,
     this.model,
@@ -83,6 +84,10 @@ class DrivingVehicle {
   });
 
   final String id;
+
+  /// The underlying vehicle; recording a journey with it shares the trip with
+  /// the company. Absent from older servers.
+  final String? vehicleId;
   final String? plateNumber;
   final String? make;
   final String? model;
@@ -100,6 +105,7 @@ class DrivingVehicle {
     final card = json['fuel_card'];
     return DrivingVehicle(
       id: '${json['id']}',
+      vehicleId: json['vehicle_id']?.toString(),
       plateNumber: json['plate_number']?.toString(),
       make: json['make']?.toString(),
       model: json['model']?.toString(),

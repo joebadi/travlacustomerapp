@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:travla_customer_app/app/theme/app_colors.dart';
 import 'package:travla_customer_app/core/network/api_failure.dart';
@@ -322,7 +323,10 @@ class _AssignmentCard extends StatelessWidget {
             )
           else
             for (final vehicle in assignment.vehicles)
-              _VehicleTile(vehicle: vehicle),
+              _VehicleTile(
+                vehicle: vehicle,
+                organisationName: assignment.organisationName,
+              ),
         ],
       ),
     );
@@ -330,9 +334,24 @@ class _AssignmentCard extends StatelessWidget {
 }
 
 class _VehicleTile extends StatelessWidget {
-  const _VehicleTile({required this.vehicle});
+  const _VehicleTile({required this.vehicle, required this.organisationName});
 
   final DrivingVehicle vehicle;
+  final String organisationName;
+
+  /// Opens the journey recorder for this vehicle; the finished journey shows
+  /// up in the company's trip log.
+  void _recordTrip(BuildContext context) {
+    final uri = Uri(
+      path: '/journeys/record',
+      queryParameters: {
+        'title': '${vehicle.plateNumber ?? 'Fleet'} trip',
+        'mode': 'DRIVING',
+        'vehicle_id': vehicle.vehicleId!,
+      },
+    );
+    context.push(uri.toString());
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -392,6 +411,23 @@ class _VehicleTile extends StatelessWidget {
                 label: Text('Show fuel card •••• ${card.lastFour}'),
               ),
             ),
+          if (vehicle.vehicleId != null) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _recordTrip(context),
+                icon: const Icon(Icons.route_rounded),
+                label: const Text('Record a trip'),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Trips you record in this vehicle are shared with '
+              '$organisationName.',
+              style: const TextStyle(color: AppColors.muted, fontSize: 12),
+            ),
+          ],
         ],
       ),
     );
