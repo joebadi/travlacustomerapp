@@ -7,7 +7,11 @@ import 'package:travla_customer_app/features/driving/domain/driving_models.dart'
 import 'package:travla_customer_app/features/driving/presentation/driving_home_card.dart';
 import 'package:travla_customer_app/features/driving/presentation/driving_screen.dart';
 
-DrivingOverview _overview({bool invite = false, String cardStatus = 'ACTIVE'}) {
+DrivingOverview _overview({
+  bool invite = false,
+  String cardStatus = 'ACTIVE',
+  Map<String, dynamic>? fuelRequest,
+}) {
   final active = cardStatus == 'ACTIVE';
   return DrivingOverview.fromJson({
     'invites': [
@@ -39,6 +43,7 @@ DrivingOverview _overview({bool invite = false, String cardStatus = 'ACTIVE'}) {
               'card_number': active ? 'TRVL-1234-5678-9012' : null,
               'qr_payload': active ? 'signed.qr.payload' : null,
             },
+            'fuel_request': fuelRequest,
           },
         ],
       },
@@ -91,7 +96,8 @@ void main() {
     expect(find.text('Accept'), findsOneWidget);
     expect(find.text('Umbrella Corp'), findsOneWidget);
     expect(find.text('ABC123DE'), findsOneWidget);
-    expect(find.text('Show fuel card •••• 9012'), findsOneWidget);
+    expect(find.text('Buy fuel'), findsOneWidget);
+    expect(find.text('Show fuel card •••• 9012 instead'), findsOneWidget);
     expect(find.text('Record a trip', skipOffstage: false), findsOneWidget);
     expect(
       find.text(
@@ -108,7 +114,7 @@ void main() {
     await _pump(tester, const DrivingScreen(), _overview());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Show fuel card •••• 9012'));
+    await tester.tap(find.text('Show fuel card •••• 9012 instead'));
     await tester.pumpAndSettle();
 
     final qr = tester.widget<QrImageView>(find.byType(QrImageView));
@@ -126,7 +132,77 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Show fuel card'), findsNothing);
+    expect(find.text('Buy fuel'), findsNothing);
     expect(find.textContaining('9012 is suspended'), findsOneWidget);
+  });
+
+  testWidgets(
+    'a requested purchase shows the pump code until a station accepts',
+    (tester) async {
+      await _pump(
+        tester,
+        const DrivingScreen(),
+        _overview(
+          fuelRequest: {
+            'id': 'f1',
+            'status': 'BLOCKED',
+            'requested_naira': '10,000.00',
+            'authorised_naira': '10,000.00',
+            'pump_code': 'AB3K-9XQ2',
+            'expires_at': null,
+            'can_withdraw': true,
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Give this code to the attendant'), findsOneWidget);
+      expect(find.text('AB3K-9XQ2'), findsOneWidget);
+      expect(find.text('Cancel request', skipOffstage: false), findsOneWidget);
+      expect(find.text('Buy fuel'), findsNothing);
+    },
+  );
+
+  testWidgets('once pumping, the driver sees the station and cannot cancel', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      const DrivingScreen(),
+      _overview(
+        fuelRequest: {
+          'id': 'f1',
+          'status': 'DISPENSING',
+          'requested_naira': '10,000.00',
+          'authorised_naira': '10,000.00',
+          'pump_code': null,
+          'can_withdraw': false,
+          'station': 'Pump One',
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pumping at Pump One'), findsOneWidget);
+    expect(find.text('Cancel request', skipOffstage: false), findsNothing);
+  });
+
+  testWidgets('buying fuel asks for an amount of at least ₦500', (
+    tester,
+  ) async {
+    await _pump(tester, const DrivingScreen(), _overview());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Buy fuel'));
+    await tester.pumpAndSettle();
+
+    final button = find.widgetWithText(FilledButton, 'Get pump code');
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    await tester.tap(find.text('₦10,000'));
+    await tester.pump();
+    expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+    await tester.enterText(find.byType(TextField), '200');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
   });
 
   testWidgets('home card stays hidden for people who do not drive', (

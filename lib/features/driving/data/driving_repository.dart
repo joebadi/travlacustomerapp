@@ -31,6 +31,42 @@ class DrivingRepository {
     () => _apiClient.dio.post<Map<String, dynamic>>('/driving/$driverId/leave'),
   );
 
+  /// Ask for [amountNaira] of fuel for an assigned vehicle. Funds are held
+  /// and a pump code comes back for the attendant.
+  Future<DrivingFuelRequest> requestFuel(
+    String orgVehicleId,
+    num amountNaira,
+  ) => _request(
+    () => _apiClient.dio.post<Map<String, dynamic>>(
+      '/driving/vehicles/$orgVehicleId/fuel-requests',
+      data: {'amount_naira': amountNaira},
+    ),
+  );
+
+  /// Take back a request no station has accepted yet.
+  Future<DrivingFuelRequest> withdrawFuel(String requestId) => _request(
+    () => _apiClient.dio.delete<Map<String, dynamic>>(
+      '/driving/fuel-requests/$requestId',
+    ),
+  );
+
+  Future<DrivingFuelRequest> _request(
+    Future<Response<Map<String, dynamic>>> Function() request,
+  ) async {
+    try {
+      final response = await request();
+      final data = response.data?['data'];
+      if (data is Map) {
+        return DrivingFuelRequest.fromJson(
+          data.map((k, v) => MapEntry('$k', v)),
+        );
+      }
+      throw const ApiFailure('Travla returned an unexpected fuel response.');
+    } on DioException catch (exception) {
+      throw ApiFailure.fromDio(exception);
+    }
+  }
+
   Future<DrivingOverview> _call(
     Future<Response<Map<String, dynamic>>> Function() request,
   ) async {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,8 +11,9 @@ import 'package:travla_customer_app/features/driving/data/driving_repository.dar
 import 'package:travla_customer_app/features/driving/domain/driving_models.dart';
 
 /// "Driving" — the fleets this user drives for. Accept or decline a company's
-/// invitation, see the vehicles assigned to you, and show a vehicle's fuel
-/// card QR at the pump. Not behind the Fleet rollout gate: it is the driver's
+/// invitation, see the vehicles assigned to you, and buy fuel: the driver asks
+/// for an amount and gets a pump code; the station accepts it, starts the pump
+/// and records what was dispensed. Not behind the Fleet rollout gate: it is the driver's
 /// personal view, like the owner consent inbox.
 class DrivingScreen extends ConsumerStatefulWidget {
   const DrivingScreen({super.key});
@@ -21,6 +24,28 @@ class DrivingScreen extends ConsumerStatefulWidget {
 
 class _DrivingScreenState extends ConsumerState<DrivingScreen> {
   String? _busyId;
+  Timer? _poll;
+
+  @override
+  void initState() {
+    super.initState();
+    // Follow a fuel purchase in progress (accepted, pumping, done).
+    _poll = Timer.periodic(const Duration(seconds: 5), (_) {
+      final data = ref.read(drivingOverviewProvider).value;
+      final open =
+          data?.assignments.any(
+            (a) => a.vehicles.any((v) => v.fuelRequest?.isOpen ?? false),
+          ) ??
+          false;
+      if (open) ref.invalidate(drivingOverviewProvider);
+    });
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
 
   Future<void> _run(
     String id,
@@ -172,9 +197,9 @@ class _Intro extends StatelessWidget {
         border: Border.all(color: AppColors.forest100),
       ),
       child: const Text(
-        'At the pump, open your vehicle\'s fuel card and let the attendant '
-        'scan it. Your authorisation code arrives in your notifications — '
-        'give it only to the attendant at your pump.',
+        'At the pump, tap Buy fuel, choose an amount and give the pump code '
+        'to the attendant. The station starts the pump and records what was '
+        'dispensed; you get a receipt in your notifications.',
         style: TextStyle(color: AppColors.forest900, height: 1.4),
       ),
     );
@@ -399,18 +424,28 @@ class _VehicleTile extends StatelessWidget {
               'manager for a replacement.',
               style: const TextStyle(color: AppColors.danger),
             )
-          else
+          else if (vehicle.fuelRequest != null)
+            _FuelRequestPanel(request: vehicle.fuelRequest!)
+          else ...[
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: AppColors.orange,
+                  minimumSize: const Size.fromHeight(48),
                 ),
-                onPressed: () => showFuelCardSheet(context, vehicle, card),
-                icon: const Icon(Icons.qr_code_2_rounded),
-                label: Text('Show fuel card •••• ${card.lastFour}'),
+                onPressed: () => showBuyFuelSheet(context, vehicle),
+                icon: const Icon(Icons.local_gas_station_rounded),
+                label: const Text('Buy fuel'),
               ),
             ),
+            Center(
+              child: TextButton(
+                onPressed: () => showFuelCardSheet(context, vehicle, card),
+                child: Text('Show fuel card •••• ${card.lastFour} instead'),
+              ),
+            ),
+          ],
           if (vehicle.vehicleId != null) ...[
             const SizedBox(height: 8),
             SizedBox(
@@ -429,6 +464,277 @@ class _VehicleTile extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// A fuel purchase in progress: the pump code until a station accepts it,
+/// then what the station is doing. Only the station can start, cancel or
+/// record; the driver can take the request back before it's accepted.
+class _FuelRequestPanel extends ConsumerStatefulWidget {
+  const _FuelRequestPanel({required this.request});
+
+  final DrivingFuelRequest request;
+
+  @override
+  ConsumerState<_FuelRequestPanel> createState() => _FuelRequestPanelState();
+}
+
+class _FuelRequestPanelState extends ConsumerState<_FuelRequestPanel> {
+  bool _busy = false;
+
+  Future<void> _withdraw() async {
+    setState(() => _busy = true);
+    try {
+      await ref.read(drivingRepositoryProvider).withdrawFuel(widget.request.id);
+      ref.invalidate(drivingOverviewProvider);
+    } on ApiFailure catch (failure) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(failure.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.request;
+    final code = r.pumpCode;
+    final until = r.expiresAt == null
+        ? null
+        : TimeOfDay.fromDateTime(r.expiresAt!).format(context);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.forest50,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.forest100),
+      ),
+      child: Column(
+        children: [
+          if (code != null) ...[
+            const Text(
+              'Give this code to the attendant',
+              style: TextStyle(
+                color: AppColors.forest700,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 10),
+            QrImageView(
+              data: code,
+              size: 150,
+              backgroundColor: AppColors.white,
+              semanticsLabel: 'Pump code QR',
+            ),
+            const SizedBox(height: 8),
+            SelectableText(
+              code,
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 30,
+                letterSpacing: 4,
+                fontWeight: FontWeight.w900,
+                color: AppColors.ink,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              [
+                '₦${r.requestedNaira} of fuel',
+                if (r.waitingForFunds) 'waiting for company funds',
+                if (until != null) 'valid until $until',
+              ].join(' · '),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
+            ),
+          ] else ...[
+            Icon(
+              r.isDispensing
+                  ? Icons.local_gas_station_rounded
+                  : Icons.hourglass_top_rounded,
+              color: AppColors.forest700,
+              size: 30,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              r.isDispensing
+                  ? 'Pumping at ${r.station ?? 'the station'}'
+                  : 'Accepted at ${r.station ?? 'the station'}',
+              style: const TextStyle(
+                fontWeight: FontWeight.w800,
+                color: AppColors.ink,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              r.isDispensing
+                  ? 'The attendant will record what the pump shows. '
+                        'You will get a receipt.'
+                  : 'Pump preset to ₦${r.authorisedNaira}. Waiting for the '
+                        'attendant to start it.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: AppColors.muted, height: 1.4),
+            ),
+          ],
+          if (r.canWithdraw) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: _busy ? null : _withdraw,
+                child: Text(_busy ? 'Cancelling…' : 'Cancel request'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Choose how much fuel to buy. Funds are held from the company's fuel money
+/// now; anything not dispensed is returned.
+Future<void> showBuyFuelSheet(BuildContext context, DrivingVehicle vehicle) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: AppColors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (_) => _BuyFuelSheet(vehicle: vehicle),
+  );
+}
+
+class _BuyFuelSheet extends ConsumerStatefulWidget {
+  const _BuyFuelSheet({required this.vehicle});
+
+  final DrivingVehicle vehicle;
+
+  @override
+  ConsumerState<_BuyFuelSheet> createState() => _BuyFuelSheetState();
+}
+
+class _BuyFuelSheetState extends ConsumerState<_BuyFuelSheet> {
+  static const _quick = [5000, 10000, 20000, 50000];
+  final _amount = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  num? get _value => num.tryParse(_amount.text.replaceAll(',', ''));
+
+  Future<void> _submit() async {
+    final value = _value;
+    if (value == null || value < 500) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(drivingRepositoryProvider)
+          .requestFuel(widget.vehicle.id, value);
+      ref.invalidate(drivingOverviewProvider);
+      if (mounted) Navigator.of(context).pop();
+    } on ApiFailure catch (failure) {
+      if (mounted) setState(() => _error = failure.message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _naira(int n) =>
+      '₦${n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',')}';
+
+  @override
+  Widget build(BuildContext context) {
+    final value = _value;
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Buy fuel for ${widget.vehicle.plateNumber ?? 'this vehicle'}',
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.ink,
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Choose an amount. It is held from your company\'s fuel money '
+                'now, and anything the pump doesn\'t dispense is returned.',
+                style: TextStyle(color: AppColors.muted, height: 1.4),
+              ),
+              const SizedBox(height: 18),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final n in _quick)
+                    ChoiceChip(
+                      label: Text(_naira(n)),
+                      selected: value == n,
+                      onSelected: _busy
+                          ? null
+                          : (_) => setState(() => _amount.text = '$n'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _amount,
+                enabled: !_busy,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Amount (₦)',
+                  helperText: 'At least ₦500',
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                Text(_error!, style: const TextStyle(color: AppColors.danger)),
+              ],
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.orange,
+                    minimumSize: const Size.fromHeight(52),
+                  ),
+                  onPressed: _busy || value == null || value < 500
+                      ? null
+                      : _submit,
+                  child: Text(_busy ? 'Getting pump code…' : 'Get pump code'),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

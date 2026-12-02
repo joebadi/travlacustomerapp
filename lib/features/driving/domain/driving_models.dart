@@ -81,6 +81,7 @@ class DrivingVehicle {
     this.region,
     this.department,
     this.fuelCard,
+    this.fuelRequest,
   });
 
   final String id;
@@ -98,11 +99,15 @@ class DrivingVehicle {
   final String? department;
   final DrivingFuelCard? fuelCard;
 
+  /// The driver's own fuel purchase still in progress on this vehicle.
+  final DrivingFuelRequest? fuelRequest;
+
   String get title =>
       [make, model].whereType<String>().where((s) => s.isNotEmpty).join(' ');
 
   factory DrivingVehicle.fromJson(Map<String, dynamic> json) {
     final card = json['fuel_card'];
+    final request = json['fuel_request'];
     return DrivingVehicle(
       id: '${json['id']}',
       vehicleId: json['vehicle_id']?.toString(),
@@ -118,6 +123,11 @@ class DrivingVehicle {
       department: json['department']?.toString(),
       fuelCard: card is Map
           ? DrivingFuelCard.fromJson(card.map((k, v) => MapEntry('$k', v)))
+          : null,
+      fuelRequest: request is Map
+          ? DrivingFuelRequest.fromJson(
+              request.map((k, v) => MapEntry('$k', v)),
+            )
           : null,
     );
   }
@@ -151,6 +161,66 @@ class DrivingFuelCard {
       cardNumber: json['card_number']?.toString(),
       qrPayload: json['qr_payload']?.toString(),
       blocked: json['blocked'] == true,
+    );
+  }
+}
+
+/// Fuel the driver asked for. The station accepts the pump code, starts the
+/// pump and records what was dispensed; only the station can do those.
+class DrivingFuelRequest {
+  const DrivingFuelRequest({
+    required this.id,
+    required this.status,
+    required this.requestedNaira,
+    required this.authorisedNaira,
+    this.pumpCode,
+    this.expiresAt,
+    this.canWithdraw = false,
+    this.station,
+    this.amountNaira,
+    this.litersDispensed,
+  });
+
+  final String id;
+
+  /// QUEUED (waiting for company funds), BLOCKED (held, ready), DISPENSING,
+  /// COMPLETED or CANCELLED.
+  final String status;
+  final String requestedNaira;
+  final String authorisedNaira;
+
+  /// Shown until a station accepts it.
+  final String? pumpCode;
+  final DateTime? expiresAt;
+
+  /// The driver may take it back only before a station accepts it.
+  final bool canWithdraw;
+  final String? station;
+  final String? amountNaira;
+  final double? litersDispensed;
+
+  bool get waitingForFunds => status == 'QUEUED';
+  bool get isDispensing => status == 'DISPENSING';
+  bool get isOpen => const {
+    'INITIATED',
+    'QUEUED',
+    'OTP_SENT',
+    'BLOCKED',
+    'DISPENSING',
+  }.contains(status);
+
+  factory DrivingFuelRequest.fromJson(Map<String, dynamic> json) {
+    return DrivingFuelRequest(
+      id: '${json['id']}',
+      status: '${json['status'] ?? ''}',
+      requestedNaira: '${json['requested_naira'] ?? '0.00'}',
+      authorisedNaira: '${json['authorised_naira'] ?? '0.00'}',
+      pumpCode: json['pump_code']?.toString(),
+      expiresAt: DateTime.tryParse('${json['expires_at'] ?? ''}')?.toLocal(),
+      canWithdraw: json['can_withdraw'] == true,
+      station: json['station']?.toString(),
+      amountNaira: json['amount_naira']?.toString(),
+      litersDispensed: (json['liters_dispensed'] as num?)?.toDouble(),
     );
   }
 }
