@@ -255,6 +255,7 @@ class RoadReportType {
     required this.label,
     required this.category,
     required this.isDirectional,
+    this.group = 'HAPPENING_NOW',
   });
 
   final String value;
@@ -262,14 +263,28 @@ class RoadReportType {
   final String? category;
   final bool isDirectional;
 
+  /// Which drop-pin step-1 choice this type sits under: ROAD_PROBLEM,
+  /// HAPPENING_NOW, TRAFFIC_RULE, LANDMARK or MAP_FIX.
+  final String group;
+
   factory RoadReportType.fromJson(Map<String, dynamic> json) {
+    final category = json['category']?.toString();
     return RoadReportType(
       value: json['value']?.toString() ?? '',
       label: json['label']?.toString() ?? '',
-      category: json['category']?.toString(),
+      category: category,
       isDirectional: json['is_directional'] == true,
+      group: json['group']?.toString() ?? _groupFromCategory(category),
     );
   }
+
+  // Older servers don't send `group`; their category is close enough.
+  static String _groupFromCategory(String? category) => switch (category) {
+    'RESTRICTION' => 'TRAFFIC_RULE',
+    'CONDITION' => 'ROAD_PROBLEM',
+    'NAVIGATION' => 'LANDMARK',
+    _ => 'HAPPENING_NOW',
+  };
 }
 
 class ReportMedia {
@@ -304,6 +319,7 @@ class NearbyRoadReport {
     required this.description,
     required this.verificationLabel,
     required this.media,
+    this.isMine = false,
   });
 
   final String id;
@@ -319,6 +335,9 @@ class NearbyRoadReport {
   final String? description;
   final String? verificationLabel;
   final List<ReportMedia> media;
+
+  /// Dropped by the signed-in user, who may delete it.
+  final bool isMine;
 
   bool get hasMedia => media.isNotEmpty;
 
@@ -343,6 +362,7 @@ class NearbyRoadReport {
           0,
       description: json['description']?.toString(),
       verificationLabel: json['verification_label']?.toString(),
+      isMine: json['is_mine'] == true,
       media: media is List && media.isNotEmpty
           ? media
                 .whereType<Map>()
