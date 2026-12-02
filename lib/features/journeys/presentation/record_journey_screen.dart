@@ -138,6 +138,8 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
         ? widget.initialMode
         : 'DRIVING';
     _vehicleId = widget.initialVehicleId;
+    // Warm the pin options so "Drop a pin" opens instantly on the road.
+    ref.read(roadReportCatalogueProvider.future).ignore();
     _glide = AnimationController(vsync: this)..addListener(_onGlide);
     WidgetsBinding.instance.addObserver(this);
     FlutterForegroundTask.addTaskDataCallback(_onServiceData);
@@ -832,7 +834,12 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
       onDropped: (pin) {
         if (mounted) setState(() => _pins.add(pin));
       },
+      onRemoved: _removePin,
     );
+  }
+
+  void _removePin(String id) {
+    if (mounted) setState(() => _pins.removeWhere((p) => p.id == id));
   }
 
   @override
@@ -1061,7 +1068,11 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
                   for (final pin in _pins)
                     roadPinMarker(
                       pin,
-                      onTap: () => showRoadTagSheet(context, report: pin),
+                      onTap: () => showRoadTagSheet(
+                        context,
+                        report: pin,
+                        onDeleted: _removePin,
+                      ),
                     ),
                 ],
               ),

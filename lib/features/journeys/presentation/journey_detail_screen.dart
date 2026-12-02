@@ -183,6 +183,9 @@ class JourneyDetailScreen extends ConsumerWidget {
                                       onVoted: () => ref.invalidate(
                                         journeyProvider(journeyId),
                                       ),
+                                      onDeleted: (_) => ref.invalidate(
+                                        journeyProvider(journeyId),
+                                      ),
                                     ),
                                   ),
                               ],

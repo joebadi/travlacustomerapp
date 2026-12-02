@@ -114,6 +114,19 @@ class AuthController extends Notifier<AuthSessionState> {
     }
   }
 
+  /// Quietly re-fetch the signed-in user (e.g. to pick up a feature flag an
+  /// admin just changed) without touching the session phase. Failures are
+  /// ignored — the current user stays as it was.
+  Future<void> refreshUser() async {
+    if (state.phase != AuthPhase.authenticated) return;
+    try {
+      final user = await _repository.currentUser();
+      if (state.phase == AuthPhase.authenticated) {
+        state = AuthSessionState(phase: AuthPhase.authenticated, user: user);
+      }
+    } catch (_) {}
+  }
+
   /// Retry session restore — used by the offline screen's "Try again".
   Future<void> retryRestore() async {
     state = const AuthSessionState.booting();

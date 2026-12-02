@@ -29,6 +29,7 @@ class AppUser {
     required this.isFinancialIdentityVerified,
     required this.hasFleet,
     required this.claimsAvailable,
+    this.fleetMobileAvailable = false,
     this.roleLabel = 'Customer',
     this.isNinVerified = false,
     this.isBankVerified = false,
@@ -55,6 +56,11 @@ class AppUser {
   final bool isFinancialIdentityVerified;
   final bool hasFleet;
   final bool claimsAvailable;
+
+  /// Staged rollout: may this user use the Fleet workspace in the app yet?
+  /// (Server-controlled; absent ⇒ false. Not a permission — Fleet actions
+  /// are authorised server-side.)
+  final bool fleetMobileAvailable;
   final String roleLabel;
   final bool isNinVerified;
   final bool isBankVerified;
@@ -89,6 +95,7 @@ class AppUser {
           json['is_financial_identity_verified'] == true,
       hasFleet: json['has_fleet'] == true,
       claimsAvailable: json['claims_available'] == true,
+      fleetMobileAvailable: json['fleet_mobile_available'] == true,
       roleLabel: json['role_label']?.toString() ?? 'Customer',
       isNinVerified: json['is_nin_verified'] == true,
       isBankVerified: json['is_bank_verified'] == true,

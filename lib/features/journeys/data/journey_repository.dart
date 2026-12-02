@@ -229,6 +229,18 @@ class JourneyRepository {
     }
   }
 
+  /// Delete a pin the signed-in user dropped. It leaves the map and the
+  /// journey it was dropped on.
+  Future<void> deleteRoadReport(String reportId) async {
+    try {
+      await _apiClient.dio.delete<Map<String, dynamic>>(
+        '/road-reports/$reportId',
+      );
+    } on DioException catch (exception) {
+      throw ApiFailure.fromDio(exception);
+    }
+  }
+
   /// The signed-in user's own road reports (their contributions).
   Future<List<MyRoadReport>> myRoadReports() async {
     try {
@@ -294,7 +306,8 @@ final journeyProvider = FutureProvider.autoDispose.family<Journey, String>((
 });
 
 final roadReportCatalogueProvider =
-    FutureProvider.autoDispose<List<RoadReportType>>((ref) {
+    // Reference data: kept for the session so the pin sheet opens instantly.
+    FutureProvider<List<RoadReportType>>((ref) {
       return ref.watch(journeyRepositoryProvider).roadReportCatalogue();
     });
 

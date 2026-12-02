@@ -92,6 +92,8 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen>
     WakelockPlus.enable();
     _configureTts();
     WidgetsBinding.instance.addPostFrameCallback((_) => _init());
+    // Warm the pin options so "Drop a pin" opens instantly on the road.
+    ref.read(roadReportCatalogueProvider.future).ignore();
   }
 
   @override
@@ -320,6 +322,7 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen>
                     context,
                     report: r,
                     onVoted: _loadReports,
+                    onDeleted: (_) => _loadReports(),
                   ),
                 ),
               ),
@@ -559,6 +562,11 @@ class _FollowJourneyScreenState extends ConsumerState<FollowJourneyScreen>
 
   Marker _reportMarker(NearbyRoadReport r) => roadPinMarker(
     r,
-    onTap: () => showRoadTagSheet(context, report: r, onVoted: _loadReports),
+    onTap: () => showRoadTagSheet(
+      context,
+      report: r,
+      onVoted: _loadReports,
+      onDeleted: (_) => _loadReports(),
+    ),
   );
 }

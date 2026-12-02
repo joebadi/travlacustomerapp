@@ -38,6 +38,43 @@ class _MyRoadReportsScreenState extends ConsumerState<MyRoadReportsScreen> {
     _status = 'ALL';
   });
 
+  Future<void> _deleteReport(MyRoadReport report) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete “${report.typeLabel}”?'),
+        content: const Text(
+          'It will be removed from your trip and from the map for everyone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Keep'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref.read(journeyRepositoryProvider).deleteRoadReport(report.id);
+      if (!mounted) return;
+      ref.invalidate(myRoadReportsProvider);
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('Pin deleted.')));
+    } on ApiFailure catch (failure) {
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(failure.message)));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final reports = ref.watch(myRoadReportsProvider);
@@ -230,7 +267,12 @@ class _MyRoadReportsScreenState extends ConsumerState<MyRoadReportsScreen> {
                 itemBuilder: (_, i) => Padding(
                   key: ValueKey(visible[i].id),
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: _ReportCard(report: visible[i]),
+                  child: _ReportCard(
+                    report: visible[i],
+                    onDelete: visible[i].status.toUpperCase() == 'REMOVED'
+                        ? null
+                        : () => _deleteReport(visible[i]),
+                  ),
                 ),
                 findChildIndexCallback: (key) {
                   final index = visible.indexWhere(
@@ -345,14 +387,27 @@ class _ContributionSummary extends StatelessWidget {
 }
 
 class _ReportCard extends StatefulWidget {
-  const _ReportCard({required this.report});
+  const _ReportCard({required this.report, this.onDelete});
   final MyRoadReport report;
+  final Future<void> Function()? onDelete;
   @override
   State<_ReportCard> createState() => _ReportCardState();
 }
 
 class _ReportCardState extends State<_ReportCard> {
   bool _expanded = false;
+  bool _deleting = false;
+
+  Future<void> _delete() async {
+    if (_deleting || widget.onDelete == null) return;
+    setState(() => _deleting = true);
+    try {
+      await widget.onDelete!();
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final r = widget.report;
@@ -413,6 +468,24 @@ class _ReportCardState extends State<_ReportCard> {
                         ],
                       ),
                     ),
+                    if (widget.onDelete != null)
+                      IconButton(
+                        tooltip: 'Delete pin',
+                        onPressed: _deleting ? null : _delete,
+                        icon: _deleting
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.delete_outline_rounded,
+                                color: AppColors.muted,
+                                size: 20,
+                              ),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 16),

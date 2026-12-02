@@ -51,6 +51,30 @@ Future<void> showReports(
 }
 
 void main() {
+  testWidgets(
+    'Merged delete action can be cancelled and is hidden for removed pins',
+    (tester) async {
+      await showReports(tester, () async => reports);
+      await tester.tap(find.text('Active 1'));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.byTooltip('Delete pin'));
+      await tester.tap(find.byTooltip('Delete pin'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Delete “Pothole”?'), findsOneWidget);
+      await tester.tap(find.text('Keep'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.text('Pothole'), findsOneWidget);
+      await reveal(tester, find.text('Removed 1'), down: false);
+      await tester.tap(find.text('Removed 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Road closure'), findsOneWidget);
+      expect(find.byTooltip('Delete pin'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('Search combines with status filters and resets empty results', (
     tester,
   ) async {

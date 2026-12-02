@@ -23,9 +23,14 @@ import 'package:travla_customer_app/features/stolen/presentation/report_sighting
 import 'package:travla_customer_app/features/stolen/presentation/report_tip_screen.dart';
 import 'package:travla_customer_app/features/forum/presentation/forum_thread_screen.dart';
 import 'package:travla_customer_app/features/forum/presentation/new_thread_screen.dart';
+import 'package:travla_customer_app/features/driving/presentation/driving_screen.dart';
+import 'package:travla_customer_app/features/fleet/presentation/fleet_rollout_gate.dart';
 import 'package:travla_customer_app/features/fleet/presentation/fleet_screen.dart';
-import 'package:travla_customer_app/features/fleet/presentation/create_org_screen.dart';
+import 'package:travla_customer_app/features/fleet/presentation/guided_create_org_screen.dart';
 import 'package:travla_customer_app/features/fleet/presentation/fleet_org_screen.dart';
+import 'package:travla_customer_app/features/fleet/presentation/fleet_fuel_screen.dart';
+import 'package:travla_customer_app/features/fleet/presentation/fleet_vehicle_screen.dart';
+import 'package:travla_customer_app/features/fleet/presentation/fleet_tracking_screen.dart';
 import 'package:travla_customer_app/features/fleet/presentation/enrolment_requests_screen.dart';
 import 'package:travla_customer_app/features/fleet/presentation/request_enrolment_screen.dart';
 import 'package:travla_customer_app/features/insurance/domain/insurance_models.dart';
@@ -267,6 +272,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                         path: 'new',
                         builder: (context, state) => NewRenewalScreen(
                           vehicleId: state.uri.queryParameters['vehicle'] ?? '',
+                          fleetOrganisationId:
+                              state.uri.queryParameters['fleet_org'] ?? '',
                           preselectExpired:
                               state.uri.queryParameters['preselect'] ==
                               'expired',
@@ -363,13 +370,23 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                       ),
                     ],
                   ),
+                  // The driver's own Fleet view — not behind the rollout gate.
+                  GoRoute(
+                    path: 'driving',
+                    builder: (context, state) => const DrivingScreen(),
+                  ),
                   GoRoute(
                     path: 'fleet',
-                    builder: (context, state) => const FleetScreen(),
+                    // Every Fleet route except the owner consent inbox sits
+                    // behind the server-controlled rollout (spec §18).
+                    builder: (context, state) =>
+                        const FleetRolloutGate(child: FleetScreen()),
                     routes: [
                       GoRoute(
                         path: 'new',
-                        builder: (context, state) => const CreateOrgScreen(),
+                        builder: (context, state) => const FleetRolloutGate(
+                          child: GuidedCreateOrgScreen(),
+                        ),
                       ),
                       // Owner consent inbox (deep-linked from enrolment
                       // notifications). Must precede ':orgId' so it is not
@@ -381,15 +398,62 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                       ),
                       GoRoute(
                         path: ':orgId',
-                        builder: (context, state) => FleetOrgScreen(
-                          organisationId: state.pathParameters['orgId'] ?? '',
+                        builder: (context, state) => FleetRolloutGate(
+                          child: FleetOrgScreen(
+                            organisationId: state.pathParameters['orgId'] ?? '',
+                          ),
                         ),
                         routes: [
                           GoRoute(
+                            path: 'tracking',
+                            builder: (context, state) => FleetRolloutGate(
+                              child: FleetTrackingScreen(
+                                organisationId:
+                                    state.pathParameters['orgId'] ?? '',
+                              ),
+                            ),
+                          ),
+                          GoRoute(
+                            path: 'fuel',
+                            builder: (context, state) => FleetRolloutGate(
+                              child: FleetFuelScreen(
+                                organisationId:
+                                    state.pathParameters['orgId'] ?? '',
+                              ),
+                            ),
+                            routes: [
+                              GoRoute(
+                                path: 'transactions/:transactionId',
+                                builder: (context, state) => FleetRolloutGate(
+                                  child: FleetFuelTransactionScreen(
+                                    organisationId:
+                                        state.pathParameters['orgId'] ?? '',
+                                    transactionId:
+                                        state.pathParameters['transactionId'] ??
+                                        '',
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          GoRoute(
                             path: 'enrol',
-                            builder: (context, state) => RequestEnrolmentScreen(
-                              organisationId:
-                                  state.pathParameters['orgId'] ?? '',
+                            builder: (context, state) => FleetRolloutGate(
+                              child: RequestEnrolmentScreen(
+                                organisationId:
+                                    state.pathParameters['orgId'] ?? '',
+                              ),
+                            ),
+                          ),
+                          GoRoute(
+                            path: 'vehicles/:orgVehicleId',
+                            builder: (context, state) => FleetRolloutGate(
+                              child: FleetVehicleScreen(
+                                organisationId:
+                                    state.pathParameters['orgId'] ?? '',
+                                orgVehicleId:
+                                    state.pathParameters['orgVehicleId'] ?? '',
+                              ),
                             ),
                           ),
                         ],
