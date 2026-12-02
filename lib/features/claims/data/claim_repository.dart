@@ -27,10 +27,12 @@ class ClaimRepository {
 
   Future<List<InsuranceClaim>> list() async {
     return _guard(() async {
-      final response = await _apiClient.dio.get<Map<String, dynamic>>('/claims');
-      return _dataList(response.data)
-          .map(InsuranceClaim.fromJson)
-          .toList(growable: false);
+      final response = await _apiClient.dio.get<Map<String, dynamic>>(
+        '/claims',
+      );
+      return _dataList(
+        response.data,
+      ).map(InsuranceClaim.fromJson).toList(growable: false);
     });
   }
 
@@ -199,16 +201,6 @@ class ClaimRepository {
         'file_type': fileType,
       });
       await _apiClient.dio.post('/claims/$claimId/evidence', data: form);
-    });
-  }
-
-  Future<PlateCheckResult> plateCheck(String plate) async {
-    return _guard(() async {
-      final response = await _apiClient.dio.post<Map<String, dynamic>>(
-        '/claims/plate-check',
-        data: {'plate': plate.trim()},
-      );
-      return PlateCheckResult.fromJson(_dataMap(response.data));
     });
   }
 

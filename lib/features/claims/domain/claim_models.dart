@@ -21,7 +21,8 @@ class ClaimMeta {
       severities: (severities is List ? severities : const [])
           .map((e) => e.toString())
           .toList(growable: false),
-      policeReportFeeNaira: json['police_report_fee_naira']?.toString() ?? '0.00',
+      policeReportFeeNaira:
+          json['police_report_fee_naira']?.toString() ?? '0.00',
     );
   }
 }
@@ -313,52 +314,6 @@ class ClaimThread {
 
   final String? alias;
   final List<ClaimMessage> messages;
-}
-
-class PlateCheckResult {
-  const PlateCheckResult({
-    required this.plate,
-    required this.outcome,
-    required this.found,
-    required this.policies,
-  });
-
-  final String plate;
-  final String outcome; // FOUND | NOT_FOUND | ERROR | CAPTCHA_BLOCKED | PENDING
-  final bool found;
-  final List<
-    ({
-      String? coverageType,
-      String? coverageLabel,
-      String? startDate,
-      String? endDate,
-    })
-  >
-  policies;
-
-  /// The check ran but couldn't get a definitive answer (network/anti-bot) —
-  /// distinct from a clean "no record", which does mean uninsured.
-  bool get inconclusive => outcome == 'ERROR' || outcome == 'CAPTCHA_BLOCKED';
-
-  factory PlateCheckResult.fromJson(Map<String, dynamic> json) {
-    final policies = json['policies'];
-    return PlateCheckResult(
-      plate: json['plate']?.toString() ?? '',
-      outcome: json['outcome']?.toString() ?? 'NOT_FOUND',
-      found: json['found'] == true,
-      policies: (policies is List ? policies : const [])
-          .whereType<Map>()
-          .map(
-            (e) => (
-              coverageType: e['coverage_type']?.toString(),
-              coverageLabel: e['coverage_label']?.toString(),
-              startDate: e['start_date']?.toString(),
-              endDate: e['end_date']?.toString(),
-            ),
-          )
-          .toList(growable: false),
-    );
-  }
 }
 
 /// The server's authoritative pre-flight verdict on whether a claim can actually

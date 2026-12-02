@@ -166,8 +166,70 @@ class InsuranceVerification {
   }
 }
 
-/// A vehicle's verification status and its saved policies, in one payload —
-/// matches the `/vehicles/{id}/insurance-verification` response.
+/// Insurance verification for an arbitrary plate (including another driver's
+/// vehicle). Uses the same outcome/policy vocabulary as saved-vehicle checks.
+class PlateInsuranceVerification {
+  const PlateInsuranceVerification({
+    required this.plate,
+    required this.outcome,
+    required this.found,
+    required this.policies,
+  });
+
+  final String plate;
+  final String outcome;
+  final bool found;
+  final List<
+    ({
+      String? coverageType,
+      String? coverageLabel,
+      String? startDate,
+      String? endDate,
+    })
+  >
+  policies;
+
+  bool get isPending => outcome == 'PENDING';
+  bool get inconclusive => !found && outcome != 'NOT_FOUND';
+
+  factory PlateInsuranceVerification.fromJson(
+    Map<String, dynamic> json, {
+    String? requestedPlate,
+  }) {
+    // The plate endpoint returns a flat verification today; the saved-vehicle
+    // service uses {verification, policies}. Accept both server envelopes.
+    final rawVerification = json['verification'];
+    final verification = rawVerification is Map ? rawVerification : json;
+    final outcome =
+        verification['outcome']?.toString().toUpperCase() ?? 'UNKNOWN';
+    final rawPolicies = json['policies'] ?? verification['policies'];
+    return PlateInsuranceVerification(
+      plate:
+          json['plate']?.toString() ??
+          verification['plate']?.toString() ??
+          requestedPlate ??
+          '',
+      outcome: outcome,
+      found: verification['found'] is bool
+          ? verification['found'] == true
+          : outcome == 'FOUND',
+      policies: (rawPolicies is List ? rawPolicies : const [])
+          .whereType<Map>()
+          .map(
+            (policy) => (
+              coverageType: policy['coverage_type']?.toString(),
+              coverageLabel: policy['coverage_label']?.toString(),
+              startDate: policy['start_date']?.toString(),
+              endDate: policy['end_date']?.toString(),
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+}
+
+/// A vehicle's verification status and saved policies, matching the
+/// `/vehicles/{id}/insurance-verification` response.
 class VehicleInsurance {
   const VehicleInsurance({required this.verification, required this.policies});
 
