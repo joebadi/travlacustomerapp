@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:travla_customer_app/features/claims/data/claim_repository.dart';
 import 'package:travla_customer_app/features/claims/domain/claim_models.dart';
+import 'package:travla_customer_app/features/claims/presentation/claim_widgets.dart';
 import 'package:travla_customer_app/features/claims/presentation/claims_screen.dart';
 import 'package:travla_customer_app/features/claims/presentation/vehicle_claims_section.dart';
 
@@ -108,5 +109,23 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Claims'), findsNothing);
+  });
+
+  test('policy cards count their claims, open ones first', () {
+    final claim = InsuranceClaim.fromJson({
+      'id': 'x',
+      'status': 'IN_REVIEW',
+      'policy_ids': ['pol-1', 'pol-2'],
+    });
+    expect(claim.policyIds, ['pol-1', 'pol-2']);
+
+    expect(claimCountLabel([]), isNull);
+    expect(claimCountLabel([_claims[0]]), '1 open claim');
+    expect(claimCountLabel([_claims[0], _claims[1]]), '2 open claims');
+    expect(claimCountLabel([_claims[2]]), '1 past claim');
+    expect(
+      claimCountLabel([_claims[0], _claims[2], _claim('5', 'REJECTED', 'a')]),
+      '1 open · 3 claims',
+    );
   });
 }

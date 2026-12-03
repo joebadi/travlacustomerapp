@@ -374,3 +374,14 @@ String claimDate(String? iso) {
   ];
   return '${date.day} ${months[date.month - 1]} ${date.year}';
 }
+
+/// "1 open claim", "2 past claims", "1 open · 3 claims"; null when none.
+String? claimCountLabel(List<InsuranceClaim> claims) {
+  if (claims.isEmpty) return null;
+  final total = claims.length;
+  final open = claims.where((c) => !c.isClosed).length;
+  String plural(int n, String word) => '$n $word${n == 1 ? '' : 's'}';
+  if (open == total) return plural(open, 'open claim');
+  if (open == 0) return plural(total, 'past claim');
+  return '$open open · ${plural(total, 'claim')}';
+}

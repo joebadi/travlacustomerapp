@@ -217,6 +217,7 @@ class InsuranceClaim {
     required this.otherVehiclePlate,
     required this.witnessInfo,
     this.vehicleId,
+    this.policyIds = const [],
     this.witnesses = const [],
     required this.estimatedCostNaira,
     required this.approvedAmountNaira,
@@ -256,6 +257,9 @@ class InsuranceClaim {
   final String? otherVehiclePlate;
   final String? witnessInfo;
   final String? vehicleId;
+
+  /// The policies this claim is filed under.
+  final List<String> policyIds;
   final List<ClaimWitness> witnesses;
   final String? estimatedCostNaira;
   final String? approvedAmountNaira;
@@ -337,6 +341,10 @@ class InsuranceClaim {
       otherVehiclePlate: json['other_vehicle_plate']?.toString(),
       witnessInfo: json['witness_info']?.toString(),
       vehicleId: (json['vehicle_id'] ?? vehicleJson['id'])?.toString(),
+      policyIds:
+          (json['policy_ids'] is List ? json['policy_ids'] as List : const [])
+              .map((e) => e.toString())
+              .toList(growable: false),
       witnesses:
           (json['witnesses'] is List ? json['witnesses'] as List : const [])
               .whereType<Map>()

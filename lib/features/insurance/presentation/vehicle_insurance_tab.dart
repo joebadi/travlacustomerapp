@@ -9,6 +9,9 @@ import 'package:pdfx/pdfx.dart';
 import 'package:travla_customer_app/app/theme/app_colors.dart';
 import 'package:travla_customer_app/core/auth/auth_controller.dart';
 import 'package:travla_customer_app/core/network/api_failure.dart';
+import 'package:travla_customer_app/features/claims/data/claim_repository.dart';
+import 'package:travla_customer_app/features/claims/domain/claim_models.dart';
+import 'package:travla_customer_app/features/claims/presentation/claim_widgets.dart';
 import 'package:travla_customer_app/features/claims/presentation/vehicle_claims_section.dart';
 import 'package:travla_customer_app/features/insurance/data/insurance_repository.dart';
 import 'package:travla_customer_app/features/insurance/domain/insurance_models.dart';
@@ -211,8 +214,13 @@ class _VehicleInsuranceTabState extends ConsumerState<VehicleInsuranceTab> {
   }
 
   Widget _policyCard(InsurancePolicy policy, {required bool allowRenew}) {
+    // This policy's claims, from the list the claims section already loads.
+    final claims = (ref.watch(claimsListProvider).asData?.value ?? const [])
+        .where((c) => c.policyIds.contains(policy.id))
+        .toList(growable: false);
     final card = _PolicyCard(
       policy: policy,
+      claims: claims,
       onViewDocument: () => _openDocument(policy.documentUrl),
       onCertificate: () => _openPolicy(policy),
       onEdit: policy.isVerified ? null : () => _openPolicy(policy),
@@ -493,9 +501,11 @@ class _PolicyCard extends StatelessWidget {
     required this.onCertificate,
     required this.onEdit,
     required this.onRenew,
+    this.claims = const [],
   });
 
   final InsurancePolicy policy;
+  final List<InsuranceClaim> claims;
   final VoidCallback onViewDocument;
   final VoidCallback onCertificate;
   final VoidCallback? onEdit;
@@ -595,6 +605,10 @@ class _PolicyCard extends StatelessWidget {
                     const SizedBox(height: 6),
                     _FactRow(label: 'Excess', value: '₦${policy.excessNaira}'),
                   ],
+                  if (claims.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    _ClaimsChip(claims: claims),
+                  ],
                 ],
                 if (onRenew != null || onEdit != null) ...[
                   const SizedBox(height: 12),
@@ -650,6 +664,51 @@ class _PolicyCard extends StatelessWidget {
     final start = _formatDate(policy.startDate);
     final end = _formatDate(policy.endDate);
     return '${start ?? '—'} – ${end ?? '—'}';
+  }
+}
+
+/// How many claims are filed under a policy; opens the claim (or, for
+/// several, the claims page). Orange while any is still open.
+class _ClaimsChip extends StatelessWidget {
+  const _ClaimsChip({required this.claims});
+
+  final List<InsuranceClaim> claims;
+
+  @override
+  Widget build(BuildContext context) {
+    final open = claims.any((c) => !c.isClosed);
+    final color = open ? AppColors.orangeDark : AppColors.muted;
+    return InkWell(
+      onTap: () => context.push(
+        claims.length == 1
+            ? '/more/claims/${claims.single.id}'
+            : '/more/claims',
+      ),
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: open ? AppColors.orangeSoft : AppColors.canvas,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.gavel_rounded, size: 13, color: color),
+            const SizedBox(width: 5),
+            Text(
+              claimCountLabel(claims)!,
+              style: TextStyle(
+                color: color,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, size: 15, color: color),
+          ],
+        ),
+      ),
+    );
   }
 }
 
