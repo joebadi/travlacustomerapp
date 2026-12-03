@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:travla_customer_app/app/theme/app_colors.dart';
+import 'package:travla_customer_app/features/claims/domain/claim_models.dart';
 
 class ClaimTone {
   const ClaimTone(this.fg, this.bg);
@@ -232,4 +234,143 @@ class ClaimTimeline extends StatelessWidget {
       }),
     );
   }
+}
+
+/// One claim in a list (the claims page, a vehicle's insurance tab). Claims
+/// waiting on the claimant say what's needed so they're easy to pick up again.
+class ClaimCard extends StatelessWidget {
+  const ClaimCard({required this.claim, this.showVehicle = true, super.key});
+
+  final InsuranceClaim claim;
+  final bool showVehicle;
+
+  @override
+  Widget build(BuildContext context) {
+    final action = switch (claim.status) {
+      'DRAFT' => 'Not submitted yet. Tap to finish and submit.',
+      'PENDING_PAYMENT' => 'Police-report fee unpaid. Tap to pay and submit.',
+      _ => null,
+    };
+    final vehicle = [
+      if (claim.vehicleName != null) claim.vehicleName!,
+      if (claim.vehiclePlate != null) claim.vehiclePlate!,
+    ].join(' · ');
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: action != null ? AppColors.orange : AppColors.border,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => context.push('/more/claims/${claim.id}'),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      claim.claimTypeLabel ?? 'Claim',
+                      style: const TextStyle(
+                        color: AppColors.ink,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ClaimStatusPill(
+                    status: claim.status,
+                    label: claim.statusLabel,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                [
+                  if (claim.claimNumber != null) claim.claimNumber!,
+                  if (showVehicle && vehicle.isNotEmpty) vehicle,
+                ].join('  ·  '),
+                style: const TextStyle(color: AppColors.muted, fontSize: 12),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.event_outlined,
+                    size: 15,
+                    color: AppColors.muted,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Incident ${claimDate(claim.incidentDate)}',
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const Spacer(),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppColors.muted,
+                  ),
+                ],
+              ),
+              if (action != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.orangeSoft,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    action,
+                    style: const TextStyle(
+                      color: AppColors.orangeDark,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "3 Dec 2026" from an ISO date, or '' when missing.
+String claimDate(String? iso) {
+  if (iso == null || iso.isEmpty) return '';
+  final date = DateTime.tryParse(iso)?.toLocal();
+  if (date == null) return iso;
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  return '${date.day} ${months[date.month - 1]} ${date.year}';
 }

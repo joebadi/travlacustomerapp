@@ -29,14 +29,11 @@ class DashboardQuickActions extends StatelessWidget {
       ),
       _DashboardAction(
         icon: Icons.report_gmailerrorred_rounded,
-        label: 'File a Vehicle Claim',
+        label: 'Vehicle Claims',
         color: AppColors.orangeDark,
         background: const Color(0xFFFBE9DE),
-        onTap: () => _openVehicleFlow(
-          context,
-          title: 'File a vehicle claim for',
-          pathFor: (id) => '/more/claims/new?vehicle=$id',
-        ),
+        // The claims page: pick up a draft, follow open claims, or file anew.
+        onTap: () => context.push('/more/claims'),
       ),
       _DashboardAction(
         icon: Icons.swap_horiz_rounded,

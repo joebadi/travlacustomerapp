@@ -9,6 +9,7 @@ import 'package:pdfx/pdfx.dart';
 import 'package:travla_customer_app/app/theme/app_colors.dart';
 import 'package:travla_customer_app/core/auth/auth_controller.dart';
 import 'package:travla_customer_app/core/network/api_failure.dart';
+import 'package:travla_customer_app/features/claims/presentation/vehicle_claims_section.dart';
 import 'package:travla_customer_app/features/insurance/data/insurance_repository.dart';
 import 'package:travla_customer_app/features/insurance/domain/insurance_models.dart';
 import 'package:travla_customer_app/features/insurance/presentation/insurance_widgets.dart';
@@ -173,6 +174,8 @@ class _VehicleInsuranceTabState extends ConsumerState<VehicleInsuranceTab> {
             if (i > 0) const SizedBox(height: 14),
             _policyCard(active[i], allowRenew: true),
           ],
+        const SizedBox(height: 30),
+        VehicleClaimsSection(vehicleId: widget.vehicleId),
         const SizedBox(height: 30),
         _ExpiredHeader(
           count: expired.length,
@@ -357,11 +360,7 @@ class _ExpandingAction extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(
-                  icon,
-                  size: 18,
-                  color: expanded ? Colors.white : color,
-                ),
+                Icon(icon, size: 18, color: expanded ? Colors.white : color),
                 if (expanded) ...[
                   const SizedBox(width: 6),
                   Text(
@@ -916,7 +915,10 @@ class _CertPreviewState extends ConsumerState<_CertPreview> {
       final response = await ref
           .read(apiClientProvider)
           .dio
-          .get<List<int>>(url, options: Options(responseType: ResponseType.bytes));
+          .get<List<int>>(
+            url,
+            options: Options(responseType: ResponseType.bytes),
+          );
       final doc = await PdfDocument.openData(
         Uint8List.fromList(response.data ?? const []),
       );

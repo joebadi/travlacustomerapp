@@ -216,6 +216,7 @@ class InsuranceClaim {
     required this.fault,
     required this.otherVehiclePlate,
     required this.witnessInfo,
+    this.vehicleId,
     this.witnesses = const [],
     required this.estimatedCostNaira,
     required this.approvedAmountNaira,
@@ -254,6 +255,7 @@ class InsuranceClaim {
   final String? fault;
   final String? otherVehiclePlate;
   final String? witnessInfo;
+  final String? vehicleId;
   final List<ClaimWitness> witnesses;
   final String? estimatedCostNaira;
   final String? approvedAmountNaira;
@@ -285,6 +287,12 @@ class InsuranceClaim {
       .toList(growable: false);
 
   bool get isDraft => status == 'DRAFT';
+
+  /// Waiting on the claimant: not submitted yet, or the fee is unpaid.
+  bool get needsAction => status == 'DRAFT' || status == 'PENDING_PAYMENT';
+
+  /// Finished: paid out or declined. Everything else is still in progress.
+  bool get isClosed => status == 'SETTLED' || status == 'REJECTED';
   bool get needsPayment => status == 'PENDING_PAYMENT';
   bool get canEdit => status == 'DRAFT' || status == 'PENDING_PAYMENT';
   bool get isDecided =>
@@ -328,6 +336,7 @@ class InsuranceClaim {
       fault: json['fault']?.toString(),
       otherVehiclePlate: json['other_vehicle_plate']?.toString(),
       witnessInfo: json['witness_info']?.toString(),
+      vehicleId: (json['vehicle_id'] ?? vehicleJson['id'])?.toString(),
       witnesses:
           (json['witnesses'] is List ? json['witnesses'] as List : const [])
               .whereType<Map>()

@@ -45,97 +45,69 @@ class ClaimsScreen extends ConsumerWidget {
                       : 'Your claims could not be loaded.',
                   onRetry: () => ref.invalidate(claimsListProvider),
                 ),
-          data: (list) => list.isEmpty
-              ? const _EmptyClaims()
-              : ListView.builder(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-                  itemCount: list.length,
-                  itemBuilder: (context, index) =>
-                      _ClaimCard(claim: list[index]),
-                ),
+          data: (list) =>
+              list.isEmpty ? const _EmptyClaims() : _ClaimGroups(claims: list),
         ),
       ),
     );
   }
 }
 
-class _ClaimCard extends StatelessWidget {
-  const _ClaimCard({required this.claim});
+/// Claims grouped by what they need: the claimant's action first (drafts are
+/// easy to lose otherwise), then those with the insurer, then finished ones.
+class _ClaimGroups extends StatelessWidget {
+  const _ClaimGroups({required this.claims});
 
-  final InsuranceClaim claim;
+  final List<InsuranceClaim> claims;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: AppColors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => context.push('/more/claims/${claim.id}'),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      claim.claimTypeLabel ?? 'Claim',
-                      style: const TextStyle(
-                        color: AppColors.ink,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 15,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  ClaimStatusPill(
-                    status: claim.status,
-                    label: claim.statusLabel,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Text(
-                [
-                  if (claim.claimNumber != null) claim.claimNumber!,
-                  if (claim.vehicleName != null) claim.vehicleName!,
-                ].join('  ·  '),
-                style: const TextStyle(color: AppColors.muted, fontSize: 12),
-              ),
-              if (claim.incidentDate != null) ...[
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.event_outlined,
-                      size: 15,
-                      color: AppColors.muted,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Incident ${_fmtDate(claim.incidentDate)}',
-                      style: const TextStyle(
-                        color: AppColors.muted,
-                        fontSize: 12,
-                      ),
-                    ),
-                    const Spacer(),
-                    const Icon(
-                      Icons.chevron_right_rounded,
-                      color: AppColors.muted,
-                    ),
-                  ],
-                ),
-              ],
-            ],
-          ),
+    final action = claims.where((c) => c.needsAction).toList();
+    final closed = claims.where((c) => c.isClosed).toList();
+    final active = claims.where((c) => !c.needsAction && !c.isClosed).toList();
+
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+      children: [
+        Text('Your claims', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 4),
+        const Text(
+          'Pick up a claim where you left off, follow it with the insurer, or file a new one.',
+          style: TextStyle(color: AppColors.muted, fontSize: 12.5, height: 1.4),
+        ),
+        for (final (title, group) in [
+          ('Needs your action', action),
+          ('In progress', active),
+          ('Past claims', closed),
+        ])
+          if (group.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            _GroupTitle(title: title, count: group.length),
+            for (final claim in group) ClaimCard(claim: claim),
+          ],
+      ],
+    );
+  }
+}
+
+class _GroupTitle extends StatelessWidget {
+  const _GroupTitle({required this.title, required this.count});
+
+  final String title;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
+      child: Text(
+        '${title.toUpperCase()}  ·  $count',
+        style: const TextStyle(
+          color: AppColors.muted,
+          fontSize: 10.5,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 1.1,
         ),
       ),
     );
@@ -190,27 +162,6 @@ class _EmptyClaims extends StatelessWidget {
       ],
     );
   }
-}
-
-String _fmtDate(String? iso) {
-  if (iso == null || iso.isEmpty) return '';
-  final date = DateTime.tryParse(iso);
-  if (date == null) return iso;
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  return '${date.day} ${months[date.month - 1]} ${date.year}';
 }
 
 extension on Widget {

@@ -42,7 +42,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Renew Vehicle papers'), findsOneWidget);
-    expect(find.text('File a Vehicle Claim'), findsOneWidget);
+    expect(find.text('Vehicle Claims'), findsOneWidget);
     expect(find.text('Change ownership'), findsOneWidget);
     expect(find.text('Report a stolen vehicle'), findsOneWidget);
     expect(find.text("Manage Driver's license"), findsOneWidget);
