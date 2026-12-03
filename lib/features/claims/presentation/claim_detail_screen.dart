@@ -46,7 +46,70 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
     }
   }
 
-  Future<void> _addEvidence() async {
+  /// Ask which checklist item a file is for, so it ticks that item off.
+  Future<void> _addEvidence(InsuranceClaim claim, {String? slug}) async {
+    var docSlug = slug;
+    if (docSlug == null) {
+      final choices = claim.documentChecklist
+          .where((d) => !d.uploaded || d.slug == 'photos')
+          .toList();
+      final picked = await showModalBottomSheet<String>(
+        context: context,
+        backgroundColor: AppColors.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        builder: (sheetContext) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(8, 16, 8, 12),
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Text(
+                  'What are you adding?',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                ),
+              ),
+              ...choices.map(
+                (d) => ListTile(
+                  leading: const Icon(
+                    Icons.description_outlined,
+                    color: AppColors.forest700,
+                  ),
+                  title: Text(
+                    d.label,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: Text(
+                    d.needLabel,
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  onTap: () => Navigator.of(sheetContext).pop(d.slug),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.attach_file_rounded,
+                  color: AppColors.muted,
+                ),
+                title: const Text(
+                  'Other evidence',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+                onTap: () => Navigator.of(sheetContext).pop(''),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (picked == null) return;
+      docSlug = picked.isEmpty ? null : picked;
+    }
+
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png', 'mp4', 'mov'],
@@ -54,10 +117,13 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
     if (result == null || result.files.isEmpty) return;
     final file = result.files.first;
     await _run(() async {
-      await ref.read(claimRepositoryProvider).uploadEvidence(
+      await ref
+          .read(claimRepositoryProvider)
+          .uploadEvidence(
             claimId: widget.claimId,
             file: file,
             fileType: _inferType(file.name),
+            docSlug: docSlug,
           );
       _refresh();
     }, done: 'Evidence added.');
@@ -76,10 +142,11 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
     final fee = claim.policeReportFeeNaira ?? '';
     final ok = await _confirm(
       'Submit this claim?',
-      'Pay ₦$fee & submit',
-      body:
-          'The police-report fee of ₦$fee is charged from your wallet, and your '
-          'claim is sent to the insurer for review.',
+      claim.policeReportFeeDue ? 'Pay ₦$fee & submit' : 'Submit',
+      body: claim.policeReportFeeDue
+          ? 'You haven\'t uploaded a police report, so we\'ll get one for you. '
+                '₦$fee is charged from your wallet and your claim is sent to the insurer.'
+          : 'Your claim is sent to the insurer for review. There\'s no fee because you uploaded your police report.',
     );
     if (!ok) return;
     await _run(() async {
@@ -192,7 +259,9 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
       return;
     }
     await _run(() async {
-      await ref.read(claimRepositoryProvider).openDispute(
+      await ref
+          .read(claimRepositoryProvider)
+          .openDispute(
             claimId: widget.claimId,
             reason: reasonCtrl.text,
             description: descCtrl.text,
@@ -310,15 +379,33 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
                   ],
                   if (claim.canEdit) ...[
                     const SizedBox(height: 20),
+                    if (claim.missingDocuments.isNotEmpty) ...[
+                      Text(
+                        'Add before submitting: ${claim.missingDocuments.map((d) => d.label).join(', ')}.',
+                        style: const TextStyle(
+                          color: AppColors.orangeDark,
+                          fontSize: 12,
+                          height: 1.4,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     FilledButton.icon(
-                      onPressed: _busy ? null : () => _submit(claim),
+                      onPressed: _busy || claim.missingDocuments.isNotEmpty
+                          ? null
+                          : () => _submit(claim),
                       style: FilledButton.styleFrom(
                         minimumSize: const Size.fromHeight(52),
                         backgroundColor: AppColors.orange,
+                        disabledBackgroundColor: AppColors.orange.withValues(
+                          alpha: .4,
+                        ),
                       ),
                       icon: const Icon(Icons.send_rounded),
                       label: Text(
-                        'Pay ₦${claim.policeReportFeeNaira ?? ''} & submit',
+                        claim.policeReportFeeDue
+                            ? 'Pay ₦${claim.policeReportFeeNaira ?? ''} & submit'
+                            : 'Submit claim',
                         style: const TextStyle(fontWeight: FontWeight.w900),
                       ),
                     ),
@@ -409,7 +496,10 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
           if (claim.excessNaira != null)
             _Line(label: 'Excess', value: '₦${claim.excessNaira}'),
           if (claim.settlementAmountNaira != null)
-            _Line(label: 'Settlement', value: '₦${claim.settlementAmountNaira}'),
+            _Line(
+              label: 'Settlement',
+              value: '₦${claim.settlementAmountNaira}',
+            ),
           if (claim.decisionNote != null) ...[
             const SizedBox(height: 8),
             _Note(claim.decisionNote!),
@@ -441,7 +531,10 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
               value: claim.otherVehiclePlate ?? 'Involved',
             ),
           if (claim.estimatedCostNaira != null)
-            _Line(label: 'Estimated cost', value: '₦${claim.estimatedCostNaira}'),
+            _Line(
+              label: 'Estimated cost',
+              value: '₦${claim.estimatedCostNaira}',
+            ),
           if (claim.description != null) ...[
             const SizedBox(height: 10),
             Text(
@@ -513,9 +606,9 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
   Widget _evidenceCard(InsuranceClaim claim) {
     return _Section(
       title: 'Evidence & documents',
-      trailing: claim.canEdit
+      trailing: claim.acceptsEvidence
           ? TextButton.icon(
-              onPressed: _busy ? null : _addEvidence,
+              onPressed: _busy ? null : () => _addEvidence(claim),
               icon: const Icon(Icons.upload_file_rounded, size: 18),
               label: const Text('Add'),
             )
@@ -524,35 +617,66 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (claim.documentChecklist.isNotEmpty) ...[
-            ...claim.documentChecklist.map(
-              (d) => Padding(
-                padding: const EdgeInsets.only(bottom: 6),
+            ...claim.documentChecklist.map((d) {
+              final byTravla = d.slug == 'police_report' && !d.uploaded;
+              final note = !byTravla
+                  ? null
+                  : claim.travlaObtainsPoliceReport
+                  ? 'We\'re getting it for you.'
+                  : 'Don\'t have one? We get it for you when you submit.';
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
                 child: Row(
                   children: [
                     Icon(
-                      d.provided
+                      d.uploaded
                           ? Icons.check_circle_rounded
                           : Icons.radio_button_unchecked_rounded,
                       size: 17,
-                      color: d.provided ? AppColors.forest700 : AppColors.muted,
+                      color: d.uploaded ? AppColors.forest700 : AppColors.muted,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        d.label,
-                        style: TextStyle(
-                          color: d.provided ? AppColors.ink : AppColors.muted,
-                          fontSize: 12.5,
-                          fontWeight: d.provided
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            d.label,
+                            style: TextStyle(
+                              color: d.uploaded
+                                  ? AppColors.ink
+                                  : AppColors.muted,
+                              fontSize: 12.5,
+                              fontWeight: d.uploaded
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                          Text(
+                            note ?? d.needLabel,
+                            style: TextStyle(
+                              color: d.required && !d.uploaded && !byTravla
+                                  ? AppColors.orangeDark
+                                  : AppColors.muted,
+                              fontSize: 10.5,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                    if (claim.acceptsEvidence &&
+                        !d.uploaded &&
+                        !(byTravla && claim.travlaObtainsPoliceReport))
+                      TextButton(
+                        onPressed: _busy
+                            ? null
+                            : () => _addEvidence(claim, slug: d.slug),
+                        child: const Text('Upload'),
+                      ),
                   ],
                 ),
-              ),
-            ),
+              );
+            }),
             const Divider(height: 22),
           ],
           if (claim.evidence.isEmpty)
@@ -566,7 +690,11 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Row(
                   children: [
-                    Icon(_evidenceIcon(e.fileType), size: 20, color: AppColors.forest700),
+                    Icon(
+                      _evidenceIcon(e.fileType),
+                      size: 20,
+                      color: AppColors.forest700,
+                    ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
@@ -842,7 +970,11 @@ class _Note extends StatelessWidget {
       ),
       child: Text(
         text,
-        style: const TextStyle(fontSize: 12.5, height: 1.4, color: AppColors.ink),
+        style: const TextStyle(
+          fontSize: 12.5,
+          height: 1.4,
+          color: AppColors.ink,
+        ),
       ),
     );
   }
@@ -904,8 +1036,18 @@ String _fmtDate(String? iso) {
   final date = DateTime.tryParse(iso);
   if (date == null) return iso;
   const months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
   ];
   return '${date.day} ${months[date.month - 1]} ${date.year}';
 }

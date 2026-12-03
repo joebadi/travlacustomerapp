@@ -27,10 +27,12 @@ class ClaimRepository {
 
   Future<List<InsuranceClaim>> list() async {
     return _guard(() async {
-      final response = await _apiClient.dio.get<Map<String, dynamic>>('/claims');
-      return _dataList(response.data)
-          .map(InsuranceClaim.fromJson)
-          .toList(growable: false);
+      final response = await _apiClient.dio.get<Map<String, dynamic>>(
+        '/claims',
+      );
+      return _dataList(
+        response.data,
+      ).map(InsuranceClaim.fromJson).toList(growable: false);
     });
   }
 
@@ -169,6 +171,7 @@ class ClaimRepository {
     String? fault,
     required bool otherPartyInsured,
     String? claimType,
+    String? otherVehiclePlate,
   }) async {
     return _guard(() async {
       final response = await _apiClient.dio.post<Map<String, dynamic>>(
@@ -178,6 +181,7 @@ class ClaimRepository {
           'fault': ?fault,
           'other_party_insured': otherPartyInsured,
           'claim_type': ?claimType,
+          'other_vehicle_plate': ?otherVehiclePlate,
         },
       );
       return ClaimEligibility.fromJson(_dataMap(response.data));
@@ -192,11 +196,13 @@ class ClaimRepository {
     required String path,
     required String filename,
     required String fileType,
+    String? docSlug,
   }) async {
     return _guard(() async {
       final form = FormData.fromMap({
         'file': await MultipartFile.fromFile(path, filename: filename),
         'file_type': fileType,
+        'doc_slug': ?docSlug,
       });
       await _apiClient.dio.post('/claims/$claimId/evidence', data: form);
     });

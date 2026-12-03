@@ -21,7 +21,8 @@ class ClaimMeta {
       severities: (severities is List ? severities : const [])
           .map((e) => e.toString())
           .toList(growable: false),
-      policeReportFeeNaira: json['police_report_fee_naira']?.toString() ?? '0.00',
+      policeReportFeeNaira:
+          json['police_report_fee_naira']?.toString() ?? '0.00',
     );
   }
 }
@@ -51,6 +52,47 @@ class ClaimTypeOption {
             ),
           )
           .toList(growable: false),
+    );
+  }
+}
+
+/// One document on a claim's checklist. [need] is required | optional | later
+/// (later = only exists after submission, e.g. the final police report).
+class ClaimDocItem {
+  const ClaimDocItem({
+    required this.slug,
+    required this.label,
+    required this.need,
+    required this.satisfied,
+    required this.uploaded,
+  });
+
+  final String slug;
+  final String label;
+  final String need;
+  final bool satisfied;
+  final bool uploaded;
+
+  bool get required => need == 'required';
+
+  String get needLabel => switch (need) {
+    'required' => 'Required',
+    'later' => 'After you submit',
+    _ => 'Optional',
+  };
+
+  factory ClaimDocItem.fromJson(Map<String, dynamic> json) {
+    final need =
+        json['need']?.toString() ??
+        (json['required'] == false ? 'optional' : 'required');
+    return ClaimDocItem(
+      slug: json['slug']?.toString() ?? '',
+      label: json['label']?.toString() ?? '',
+      need: need,
+      satisfied: json['satisfied'] == true,
+      uploaded: json['uploaded'] is bool
+          ? json['uploaded'] as bool
+          : json['satisfied'] == true,
     );
   }
 }
@@ -167,6 +209,9 @@ class InsuranceClaim {
     required this.decisionNote,
     required this.documentsComplete,
     required this.documentChecklist,
+    this.policeReportFeeDue = false,
+    this.travlaObtainsPoliceReport = false,
+    this.acceptsEvidence = false,
     required this.vehicleName,
     required this.vehiclePlate,
     required this.policies,
@@ -200,12 +245,27 @@ class InsuranceClaim {
   final String? assessorNote;
   final String? decisionNote;
   final bool documentsComplete;
-  final List<({String slug, String label, bool provided})> documentChecklist;
+  final List<ClaimDocItem> documentChecklist;
   final String? vehicleName;
   final String? vehiclePlate;
   final List<ClaimPolicyRef> policies;
   final List<ClaimEvidence> evidence;
   final List<ClaimDispute> disputes;
+
+  /// No police report uploaded yet, so the fee applies and Travla obtains it.
+  final bool policeReportFeeDue;
+
+  /// Submitted with the fee paid: Travla is getting the police report.
+  final bool travlaObtainsPoliceReport;
+
+  /// Documents can still be added (until the insurer decides).
+  final bool acceptsEvidence;
+
+  /// Required documents still missing before submission. The police report is
+  /// never on this list: without one, Travla obtains it for the fee.
+  List<ClaimDocItem> get missingDocuments => documentChecklist
+      .where((d) => d.required && !d.satisfied && d.slug != 'police_report')
+      .toList(growable: false);
 
   bool get isDraft => status == 'DRAFT';
   bool get needsPayment => status == 'PENDING_PAYMENT';
@@ -260,14 +320,11 @@ class InsuranceClaim {
       documentsComplete: json['documents_complete'] == true,
       documentChecklist: (checklist is List ? checklist : const [])
           .whereType<Map>()
-          .map(
-            (e) => (
-              slug: e['slug']?.toString() ?? '',
-              label: e['label']?.toString() ?? '',
-              provided: e['provided'] == true,
-            ),
-          )
+          .map((e) => ClaimDocItem.fromJson(e.cast<String, dynamic>()))
           .toList(growable: false),
+      policeReportFeeDue: json['police_report_fee_due'] == true,
+      travlaObtainsPoliceReport: json['travla_obtains_police_report'] == true,
+      acceptsEvidence: json['accepts_evidence'] == true,
       vehicleName: name.isEmpty ? null : name,
       vehiclePlate: vehicleJson['plate_number']?.toString(),
       policies: mapList(json['policies'], ClaimPolicyRef.fromJson),
@@ -321,6 +378,7 @@ class PlateCheckResult {
     required this.outcome,
     required this.found,
     required this.policies,
+    this.expired = false,
   });
 
   final String plate;
@@ -340,12 +398,16 @@ class PlateCheckResult {
   /// distinct from a clean "no record", which does mean uninsured.
   bool get inconclusive => outcome == 'ERROR' || outcome == 'CAPTCHA_BLOCKED';
 
+  /// NIID has a policy for the plate, but it has expired.
+  final bool expired;
+
   factory PlateCheckResult.fromJson(Map<String, dynamic> json) {
     final policies = json['policies'];
     return PlateCheckResult(
       plate: json['plate']?.toString() ?? '',
       outcome: json['outcome']?.toString() ?? 'NOT_FOUND',
       found: json['found'] == true,
+      expired: json['expired'] == true,
       policies: (policies is List ? policies : const [])
           .whereType<Map>()
           .map(
