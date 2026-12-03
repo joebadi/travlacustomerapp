@@ -111,7 +111,8 @@ class _ExpiringSection extends StatelessWidget {
             ),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
-              onTap: () => context.push('/vehicles/${p.vehicleId}?tab=insurance'),
+              onTap: () =>
+                  context.push('/vehicles/${p.vehicleId}?tab=insurance'),
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Row(

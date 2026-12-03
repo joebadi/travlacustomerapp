@@ -654,7 +654,7 @@ class _PolicyCard extends StatelessWidget {
   static String _insurerLabel(InsurancePolicy policy) {
     final provider = policy.provider?.trim() ?? '';
     if (provider.isEmpty || provider == 'Verified via NIID') return '—';
-    return provider;
+    return policy.insurerLikely ? '$provider (likely)' : provider;
   }
 
   static bool _hasAmount(String value) =>

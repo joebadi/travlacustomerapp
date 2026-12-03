@@ -55,7 +55,9 @@ class _BuyInsuranceScreenState extends ConsumerState<BuyInsuranceScreen> {
       _error = null;
     });
     try {
-      final quote = await ref.read(insuranceRepositoryProvider).buyQuote(
+      final quote = await ref
+          .read(insuranceRepositoryProvider)
+          .buyQuote(
             vehicleId: widget.vehicleId,
             coverageType: _coverage!,
             automated: automated,
@@ -74,7 +76,9 @@ class _BuyInsuranceScreenState extends ConsumerState<BuyInsuranceScreen> {
   Future<void> _submit(bool automated) async {
     final quote = _quote;
     if (quote == null || !quote.available) return;
-    if (!automated && _method == 'DELIVERY' && _addressController.text.trim().isEmpty) {
+    if (!automated &&
+        _method == 'DELIVERY' &&
+        _addressController.text.trim().isEmpty) {
       setState(() => _error = 'Add the delivery address.');
       return;
     }
@@ -90,7 +94,9 @@ class _BuyInsuranceScreenState extends ConsumerState<BuyInsuranceScreen> {
       _error = null;
     });
     try {
-      final groupId = await ref.read(insuranceRepositoryProvider).buy(
+      final groupId = await ref
+          .read(insuranceRepositoryProvider)
+          .buy(
             vehicleId: widget.vehicleId,
             coverageType: _coverage!,
             automated: automated,
@@ -174,7 +180,9 @@ class _BuyInsuranceScreenState extends ConsumerState<BuyInsuranceScreen> {
                           vertical: 13,
                         ),
                         decoration: BoxDecoration(
-                          color: selected ? AppColors.forest50 : AppColors.white,
+                          color: selected
+                              ? AppColors.forest50
+                              : AppColors.white,
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
                             color: selected
@@ -314,7 +322,10 @@ class _BuyInsuranceScreenState extends ConsumerState<BuyInsuranceScreen> {
             const SizedBox(height: 16),
             FilledButton(
               onPressed:
-                  (_ready && _quote?.available == true && !_submitting && !_quoting)
+                  (_ready &&
+                      _quote?.available == true &&
+                      !_submitting &&
+                      !_quoting)
                   ? () => _submit(automated)
                   : null,
               style: FilledButton.styleFrom(

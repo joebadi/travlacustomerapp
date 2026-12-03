@@ -31,6 +31,7 @@ class InsurancePolicy {
     required this.id,
     required this.vehicleId,
     required this.provider,
+    this.insurerLikely = false,
     required this.policyNumber,
     required this.coverageType,
     required this.coverageLabel,
@@ -55,6 +56,10 @@ class InsurancePolicy {
   final String id;
   final String vehicleId;
   final String? provider;
+
+  /// The insurer was identified from the policy's Brown Card code, not
+  /// confirmed.
+  final bool insurerLikely;
   final String? policyNumber;
   final String? coverageType;
   final String? coverageLabel;
@@ -97,6 +102,7 @@ class InsurancePolicy {
       id: json['id']?.toString() ?? '',
       vehicleId: json['vehicle_id']?.toString() ?? '',
       provider: json['provider']?.toString(),
+      insurerLikely: json['insurer_confidence'] == 'LIKELY',
       policyNumber: json['policy_number']?.toString(),
       coverageType: json['coverage_type']?.toString(),
       coverageLabel: json['coverage_label']?.toString(),

@@ -25,7 +25,11 @@ class InsuranceErrorState extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.cloud_off_outlined, size: 38, color: AppColors.muted),
+          const Icon(
+            Icons.cloud_off_outlined,
+            size: 38,
+            color: AppColors.muted,
+          ),
           const SizedBox(height: 12),
           Text(message, textAlign: TextAlign.center),
           const SizedBox(height: 14),

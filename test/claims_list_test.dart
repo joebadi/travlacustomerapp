@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:travla_customer_app/features/claims/data/claim_repository.dart';
 import 'package:travla_customer_app/features/claims/domain/claim_models.dart';
 import 'package:travla_customer_app/features/claims/presentation/claim_widgets.dart';
+import 'package:travla_customer_app/features/insurance/domain/insurance_models.dart';
 import 'package:travla_customer_app/features/claims/presentation/claims_screen.dart';
 import 'package:travla_customer_app/features/claims/presentation/vehicle_claims_section.dart';
 
@@ -126,6 +127,37 @@ void main() {
     expect(
       claimCountLabel([_claims[0], _claims[2], _claim('5', 'REJECTED', 'a')]),
       '1 open · 3 claims',
+    );
+  });
+
+  test('the insurer named from a Brown Card code is marked likely', () {
+    final check = PlateCheckResult.fromJson({
+      'plate': 'KTU175GH',
+      'outcome': 'FOUND',
+      'found': true,
+      'policies': [
+        {
+          'coverage_label': 'Third party',
+          'insurer': 'AXA Mansard Insurance Plc',
+          'insurer_confidence': 'LIKELY',
+        },
+      ],
+    });
+    expect(check.policies.single.insurer, 'AXA Mansard Insurance Plc');
+    expect(check.policies.single.insurerLikely, isTrue);
+
+    final policy = InsurancePolicy.fromJson({
+      'id': 'p1',
+      'provider': 'NPF Insurance Company Ltd',
+      'insurer_confidence': 'LIKELY',
+    });
+    expect(policy.insurerLikely, isTrue);
+    expect(
+      InsurancePolicy.fromJson({
+        'id': 'p2',
+        'provider': 'Leadway',
+      }).insurerLikely,
+      isFalse,
     );
   });
 }

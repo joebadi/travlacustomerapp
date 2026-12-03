@@ -1416,11 +1416,15 @@ class _NiidCard extends StatelessWidget {
       bg = AppColors.forest50;
       fg = AppColors.forest700;
       icon = Icons.verified_user_rounded;
-      final cover = result.policies.firstOrNull?.coverageLabel;
+      final policy = result.policies.firstOrNull;
+      final cover = policy?.coverageLabel;
+      final insurer = policy?.insurer == null
+          ? ''
+          : ' Insurer: ${policy!.insurer}${policy.insurerLikely ? ' (likely, from their Brown Card)' : ''}.';
       title = 'Insured on NIID';
       subtitle = cover != null
-          ? 'Cover: $cover. Your claim can be filed against their insurer.'
-          : 'Active cover found. Your claim can be filed against their insurer.';
+          ? 'Cover: $cover.$insurer Your claim can be filed against their insurer.'
+          : 'Active cover found.$insurer Your claim can be filed against their insurer.';
     } else if (inconclusive) {
       bg = const Color(0xFFFFF3EC);
       fg = AppColors.orangeDark;

@@ -512,7 +512,8 @@ class _PolicyFormScreenState extends ConsumerState<PolicyFormScreen> {
             isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Insurer (optional)',
-              helperText: 'Set who issued this policy so its record is complete.',
+              helperText:
+                  'Set who issued this policy so its record is complete.',
             ),
             items: [
               ...insurers.map(

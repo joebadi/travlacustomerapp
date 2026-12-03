@@ -58,7 +58,9 @@ class _NewInsuranceRenewalScreenState
       _error = null;
     });
     try {
-      final quote = await ref.read(insuranceRepositoryProvider).renewQuote(
+      final quote = await ref
+          .read(insuranceRepositoryProvider)
+          .renewQuote(
             policyId: widget.policyId,
             state: _state,
             deliveryMethod: _effectiveMethod(automated),
@@ -92,7 +94,9 @@ class _NewInsuranceRenewalScreenState
       _error = null;
     });
     try {
-      final groupId = await ref.read(insuranceRepositoryProvider).renew(
+      final groupId = await ref
+          .read(insuranceRepositoryProvider)
+          .renew(
             policyId: widget.policyId,
             deliveryMethod: method,
             city: _city,
@@ -364,9 +368,14 @@ class _QuoteCard extends StatelessWidget {
               style: TextStyle(color: AppColors.muted),
             )
           else if (!quote!.eligible)
-            InlineError(quote!.reason ?? 'This policy is not eligible to renew.')
+            InlineError(
+              quote!.reason ?? 'This policy is not eligible to renew.',
+            )
           else ...[
-            SummaryLine(label: 'Insurance renewal', value: '₦${quote!.priceNaira}'),
+            SummaryLine(
+              label: 'Insurance renewal',
+              value: '₦${quote!.priceNaira}',
+            ),
             if (showDelivery)
               SummaryLine(
                 label: 'Doorstep delivery',

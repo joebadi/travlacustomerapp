@@ -429,6 +429,8 @@ class PlateCheckResult {
       String? coverageLabel,
       String? startDate,
       String? endDate,
+      String? insurer,
+      bool insurerLikely,
     })
   >
   policies;
@@ -455,6 +457,9 @@ class PlateCheckResult {
               coverageLabel: e['coverage_label']?.toString(),
               startDate: e['start_date']?.toString(),
               endDate: e['end_date']?.toString(),
+              // Named when their Brown Card code identified the insurer.
+              insurer: e['insurer']?.toString(),
+              insurerLikely: e['insurer_confidence'] == 'LIKELY',
             ),
           )
           .toList(growable: false),
