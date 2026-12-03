@@ -60,6 +60,12 @@ void main() {
     );
   });
 
+  test('claim notifications open the claim in the app', () {
+    expect(nativeNotificationPath('/claims/abc-123'), '/more/claims/abc-123');
+    expect(nativeNotificationPath('/claims'), '/more/claims');
+    expect(nativeNotificationPath('/claims/new'), isNull);
+  });
+
   test('unknown actions fall back to the selected notification', () {
     expect(nativeNotificationPath('https://example.test/unsafe'), isNull);
     expect(nativeNotificationPath('https://example.test/fleet'), isNull);

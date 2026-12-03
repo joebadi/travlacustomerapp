@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:travla_customer_app/app/theme/app_colors.dart';
 import 'package:travla_customer_app/core/auth/auth_controller.dart';
 import 'package:travla_customer_app/core/network/api_failure.dart';
+import 'package:travla_customer_app/features/claims/data/claim_repository.dart';
 import 'package:travla_customer_app/features/driving/presentation/driving_home_card.dart';
 import 'package:travla_customer_app/features/drivers_license/data/drivers_license_repository.dart';
 import 'package:travla_customer_app/features/drivers_license/domain/drivers_license.dart';
@@ -37,6 +38,15 @@ class HomeScreen extends ConsumerWidget {
     final expiringPolicies = ref.watch(expiringPoliciesProvider);
     const dashboardNewsQuery = NewsQuery();
     final recentNews = ref.watch(newsFeedProvider(dashboardNewsQuery));
+    // Accounts outside the claims rollout get an error here: no badge.
+    final claimsNeedingAction =
+        ref
+            .watch(claimsListProvider)
+            .asData
+            ?.value
+            .where((c) => c.needsAction)
+            .length ??
+        0;
 
     final activeRenewals = renewals.asData?.value
         .where((r) => !r.isCompleted && r.status != 'CANCELLED')
@@ -52,6 +62,7 @@ class HomeScreen extends ConsumerWidget {
           ref.invalidate(renewalOrdersProvider);
           ref.invalidate(driversLicensesProvider);
           ref.invalidate(expiringPoliciesProvider);
+          ref.invalidate(claimsListProvider);
           ref.invalidate(newsFeedProvider(dashboardNewsQuery));
           await ref.read(garageProvider.future).catchError((_) {
             throw Exception();
@@ -93,6 +104,7 @@ class HomeScreen extends ConsumerWidget {
                     const SizedBox(height: 22),
                   DashboardQuickActions(
                     vehicles: snapshot?.vehicles ?? const [],
+                    claimsNeedingAction: claimsNeedingAction,
                   ),
 
                   const SizedBox(height: 22),

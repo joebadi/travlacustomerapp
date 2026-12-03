@@ -59,6 +59,13 @@ String? nativeNotificationPath(String? actionUrl) {
   }
   if (path == '/renewals') return '/more/renewals';
 
+  // Claim updates and reminders (web paths /claims, /claims/{id}).
+  final claim = RegExp(r'^/claims/([^/]+)$').firstMatch(path);
+  if (claim != null && claim.group(1) != 'new') {
+    return '/more/claims/${claim.group(1)}';
+  }
+  if (path == '/claims') return '/more/claims';
+
   final transfer = RegExp(r'^/transfers/([^/]+)$').firstMatch(path);
   if (transfer != null) return '/more/transfers/${transfer.group(1)}';
   if (path == '/transfers') return '/more/transfers';

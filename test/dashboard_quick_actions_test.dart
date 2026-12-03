@@ -107,6 +107,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Selected one'), findsOneWidget);
   });
+
+  testWidgets('the claims tile shows how many claims need action', (
+    tester,
+  ) async {
+    Future<void> pump(int count) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: DashboardQuickActions(
+              vehicles: const [],
+              claimsNeedingAction: count,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await pump(0);
+    expect(find.bySemanticsLabel(RegExp('need your action')), findsNothing);
+
+    await pump(2);
+    expect(find.text('2'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp('^2 need your action')),
+      findsOneWidget,
+    );
+
+    await pump(14);
+    expect(find.text('9+'), findsOneWidget);
+  });
 }
 
 VehicleSummary _vehicle({

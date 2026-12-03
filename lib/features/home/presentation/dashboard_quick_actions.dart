@@ -9,9 +9,17 @@ import 'package:travla_customer_app/features/vehicles/domain/garage_snapshot.dar
 /// keeps the dashboard useful for customers with one car, several cars, or an
 /// empty garage without sending an incomplete vehicle id to the API.
 class DashboardQuickActions extends StatelessWidget {
-  const DashboardQuickActions({required this.vehicles, super.key});
+  const DashboardQuickActions({
+    required this.vehicles,
+    this.claimsNeedingAction = 0,
+    super.key,
+  });
 
   final List<VehicleSummary> vehicles;
+
+  /// Claims waiting on the user (not submitted, or fee unpaid): shown as a
+  /// badge on the claims tile so an unfinished claim isn't forgotten.
+  final int claimsNeedingAction;
 
   @override
   Widget build(BuildContext context) {
@@ -30,6 +38,7 @@ class DashboardQuickActions extends StatelessWidget {
       _DashboardAction(
         icon: Icons.report_gmailerrorred_rounded,
         label: 'Vehicle Claims',
+        badge: claimsNeedingAction,
         color: AppColors.orangeDark,
         background: const Color(0xFFFBE9DE),
         // The claims page: pick up a draft, follow open claims, or file anew.
@@ -262,6 +271,7 @@ class _DashboardAction {
     required this.color,
     required this.background,
     required this.onTap,
+    this.badge = 0,
   });
 
   final IconData icon;
@@ -269,6 +279,7 @@ class _DashboardAction {
   final Color color;
   final Color background;
   final VoidCallback onTap;
+  final int badge;
 }
 
 class _ActionTile extends StatelessWidget {
@@ -294,14 +305,43 @@ class _ActionTile extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 34,
-                height: 34,
-                decoration: BoxDecoration(
-                  color: action.background,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(action.icon, color: action.color, size: 18),
+              Row(
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: action.background,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(action.icon, color: action.color, size: 18),
+                  ),
+                  const Spacer(),
+                  if (action.badge > 0)
+                    Semantics(
+                      label: '${action.badge} need your action',
+                      child: Container(
+                        constraints: const BoxConstraints(minWidth: 22),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.orange,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          action.badge > 9 ? '9+' : '${action.badge}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: AppColors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
               const SizedBox(height: 11),
               Text(
