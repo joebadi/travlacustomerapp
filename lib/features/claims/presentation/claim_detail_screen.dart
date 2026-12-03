@@ -542,6 +542,27 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
               style: const TextStyle(color: AppColors.ink, height: 1.5),
             ),
           ],
+          if (claim.witnesses.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text(
+              'WITNESSES',
+              style: TextStyle(
+                color: AppColors.muted,
+                fontSize: 10,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 1.1,
+              ),
+            ),
+            const SizedBox(height: 6),
+            for (final w in claim.witnesses)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: _Note(
+                  '${w.name} · ${w.phone}'
+                  '${w.statement == null ? '' : '\n${w.statement}'}',
+                ),
+              ),
+          ],
           if (claim.lateNotice) ...[
             const SizedBox(height: 10),
             Container(

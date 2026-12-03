@@ -10,14 +10,11 @@ class ClaimTone {
 ClaimTone claimStatusTone(String status) => switch (status) {
   'DRAFT' => const ClaimTone(Color(0xFF53615B), Color(0xFFEDF0EF)),
   'PENDING_PAYMENT' => const ClaimTone(AppColors.orangeDark, Color(0xFFFFE9E1)),
-  'SUBMITTED' || 'IN_REVIEW' || 'ASSESSMENT' => const ClaimTone(
-    AppColors.forest700,
-    Color(0xFFDDF2E8),
-  ),
-  'APPROVED' || 'SETTLED' => const ClaimTone(
-    AppColors.forest700,
-    Color(0xFFDDF2E8),
-  ),
+  'SUBMITTED' ||
+  'IN_REVIEW' ||
+  'ASSESSMENT' => const ClaimTone(AppColors.forest700, Color(0xFFDDF2E8)),
+  'APPROVED' ||
+  'SETTLED' => const ClaimTone(AppColors.forest700, Color(0xFFDDF2E8)),
   'REJECTED' => const ClaimTone(AppColors.danger, Color(0xFFFFE3E1)),
   'DISPUTED' => const ClaimTone(AppColors.orangeDark, Color(0xFFFFE9E1)),
   _ => const ClaimTone(Color(0xFF53615B), Color(0xFFEDF0EF)),
@@ -114,7 +111,11 @@ class ClaimErrorState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.cloud_off_outlined, size: 40, color: AppColors.muted),
+            const Icon(
+              Icons.cloud_off_outlined,
+              size: 40,
+              color: AppColors.muted,
+            ),
             const SizedBox(height: 14),
             Text(message, textAlign: TextAlign.center),
             const SizedBox(height: 16),

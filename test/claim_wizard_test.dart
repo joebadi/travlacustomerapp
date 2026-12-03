@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:travla_customer_app/features/claims/data/claim_repository.dart';
@@ -37,6 +38,14 @@ class _FakeClaims implements ClaimRepository {
         'label': 'Comprehensive',
       },
     });
+  }
+
+  final addressLookups = <String>[];
+
+  @override
+  Future<String?> addressFor(double lat, double lng) async {
+    addressLookups.add('$lat,$lng');
+    return '12 Admiralty Way, Lekki Phase 1, Lagos';
   }
 
   @override
@@ -174,6 +183,85 @@ void main() {
       await tester.pumpAndSettle();
       await _continue(tester);
       expect(fake.eligibilityCalls, hasLength(1));
+      await _dispose(tester);
+    },
+  );
+
+  testWidgets(
+    'details: the pin shows its address, costs get commas, witnesses need a name and phone',
+    (tester) async {
+      tall(tester);
+      final fake = await _pump(tester);
+
+      await tester.tap(find.text('Theft'));
+      await tester.pumpAndSettle();
+      await _continue(tester);
+      await tester.tap(find.text('Continue'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Step 3 of 3'), findsOneWidget);
+
+      // Nothing is looked up for the default whole-country view…
+      expect(fake.addressLookups, isEmpty);
+      expect(find.textContaining('drag the map to the spot'), findsOneWidget);
+
+      // …but dragging the map to the spot prints its address underneath.
+      await tester.drag(find.byType(FlutterMap), const Offset(-60, 40));
+      // A frame to report the pin, then the lookup once the map is still.
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(fake.addressLookups, hasLength(1));
+      expect(
+        find.text('12 Admiralty Way, Lekki Phase 1, Lagos'),
+        findsOneWidget,
+      );
+
+      final cost = find.widgetWithText(TextField, 'Estimated repair cost');
+      await tester.enterText(cost, '1250000');
+      await tester.pump();
+      expect(tester.widget<TextField>(cost).controller!.text, '1,250,000');
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'What happened?'),
+        'Stolen from outside the house overnight.',
+      );
+      await tester.pump();
+      bool canFile() =>
+          tester
+              .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'File claim'),
+              )
+              .onPressed !=
+          null;
+      expect(canFile(), isTrue);
+
+      // Turning witnesses on asks for a contactable person before filing.
+      await tester.ensureVisible(find.byType(SwitchListTile));
+      await tester.tap(find.byType(SwitchListTile));
+      await tester.pump();
+      expect(find.text('Witness 1'), findsOneWidget);
+      expect(canFile(), isFalse);
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Full name'),
+        'Ada Obi',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Phone number'),
+        '0803 000 1111',
+      );
+      await tester.pump();
+      expect(canFile(), isTrue);
+
+      await tester.tap(find.text('Add another witness'));
+      await tester.pump();
+      expect(find.text('Witness 2'), findsOneWidget);
+      expect(canFile(), isFalse);
+      await tester.tap(find.byTooltip('Remove witness').last);
+      await tester.pump();
+      expect(find.text('Witness 2'), findsNothing);
+      expect(canFile(), isTrue);
+
       await _dispose(tester);
     },
   );

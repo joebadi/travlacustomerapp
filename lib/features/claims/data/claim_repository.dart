@@ -218,6 +218,21 @@ class ClaimRepository {
     });
   }
 
+  /// A street address for a map pin, or null when none is found (or the
+  /// lookup fails): the address is a convenience, never a blocker.
+  Future<String?> addressFor(double lat, double lng) async {
+    try {
+      final response = await _apiClient.dio.get<Map<String, dynamic>>(
+        '/geo/address',
+        queryParameters: {'lat': lat, 'lng': lng},
+      );
+      final address = _map(response.data?['data'])?['address']?.toString();
+      return (address == null || address.isEmpty) ? null : address;
+    } on DioException {
+      return null;
+    }
+  }
+
   /// Runs [action], mapping a rollout 403 to [ClaimsUnavailable] and any other
   /// Dio error to an [ApiFailure].
   Future<T> _guard<T>(Future<T> Function() action) async {

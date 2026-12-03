@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -140,7 +141,14 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
   final _damageCtrl = TextEditingController();
   final _policeCtrl = TextEditingController();
   final _estimateCtrl = TextEditingController();
-  final _witnessCtrl = TextEditingController();
+  bool _hasWitnesses = false;
+  final List<_WitnessEntry> _witnesses = [];
+
+  // The pin's street address, looked up once the map stops moving.
+  String? _pinAddress;
+  bool _addressLoading = false;
+  Timer? _addressTimer;
+  int _addressSeq = 0;
 
   bool _submitting = false;
   String? _error;
@@ -163,7 +171,10 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
     _damageCtrl.dispose();
     _policeCtrl.dispose();
     _estimateCtrl.dispose();
-    _witnessCtrl.dispose();
+    for (final w in _witnesses) {
+      w.dispose();
+    }
+    _addressTimer?.cancel();
     super.dispose();
   }
 
@@ -328,9 +339,7 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
       // window is measured from it.
       'incident_date': _incidentDate.toUtc().toIso8601String(),
       if (_isLate) 'late_notice_reason': _lateReasonCtrl.text.trim(),
-      'location': _locationCtrl.text.trim().isNotEmpty
-          ? _locationCtrl.text.trim()
-          : (_coords ?? ''),
+      'location': _locationText,
       if (_coords != null) 'location_coordinates': _coords,
       'description': _descriptionCtrl.text.trim(),
       if (_severity != null) 'severity': _severity,
@@ -347,8 +356,16 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
           'policy_number': _otherPolicyCtrl.text.trim(),
         },
       if (_liabilityAccepted) 'liability_accepted': true,
-      if (_witnessCtrl.text.trim().isNotEmpty)
-        'witness_info': _witnessCtrl.text.trim(),
+      if (_hasWitnesses && _witnesses.isNotEmpty)
+        'witnesses': [
+          for (final w in _witnesses)
+            {
+              'name': w.name.text.trim(),
+              'phone': w.phone.text.trim(),
+              if (w.statement.text.trim().isNotEmpty)
+                'statement': w.statement.text.trim(),
+            },
+        ],
       if (_kobo(_estimateCtrl.text) != null)
         'estimated_cost_kobo': _kobo(_estimateCtrl.text),
     };
@@ -422,7 +439,8 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
         return _eligibility != null && !_assessing;
       case 'details':
         return _descriptionCtrl.text.trim().isNotEmpty &&
-            (_coords != null || _locationCtrl.text.trim().isNotEmpty);
+            (_coords != null || _locationCtrl.text.trim().isNotEmpty) &&
+            (!_hasWitnesses || _witnesses.every((w) => w.complete));
       default:
         return true;
     }
@@ -848,18 +866,23 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
         style: TextStyle(color: AppColors.muted, fontSize: 12.5, height: 1.4),
       ),
       const SizedBox(height: 10),
-      _LocationPicker(
-        onChanged: (c) {
-          if (c != _coords) setState(() => _coords = c);
-        },
+      _LocationPicker(onChanged: _pinMoved),
+      const SizedBox(height: 10),
+      _PinAddress(
+        placed: _coords != null,
+        loading: _addressLoading,
+        address: _pinAddress,
       ),
       const SizedBox(height: 12),
       TextField(
         controller: _locationCtrl,
         decoration: InputDecoration(
-          labelText: _coords == null
-              ? 'Landmark or address'
-              : 'Landmark or address (optional)',
+          labelText: _pinAddress != null
+              ? 'Nearby landmark (optional)'
+              : (_coords == null
+                    ? 'Landmark or address'
+                    : 'Landmark or address (optional)'),
+          hintText: 'e.g. Opposite the filling station',
           prefixIcon: const Icon(Icons.location_on_outlined),
         ),
         onChanged: (_) => setState(() {}),
@@ -906,21 +929,43 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
       const SizedBox(height: 14),
       TextField(
         controller: _estimateCtrl,
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        inputFormatters: [
-          FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
-        ],
-        decoration: const InputDecoration(labelText: 'Estimated repair cost ₦'),
-      ),
-      const SizedBox(height: 14),
-      TextField(
-        controller: _witnessCtrl,
-        maxLines: 2,
+        keyboardType: TextInputType.number,
+        inputFormatters: [_NairaFormatter()],
         decoration: const InputDecoration(
-          labelText: 'Witness details',
-          alignLabelWithHint: true,
+          labelText: 'Estimated repair cost',
+          prefixText: '₦ ',
+          hintText: '0',
         ),
       ),
+      const SizedBox(height: 22),
+      const _Label('Witnesses'),
+      _WitnessToggle(value: _hasWitnesses, onChanged: _toggleWitnesses),
+      if (_hasWitnesses) ...[
+        for (var i = 0; i < _witnesses.length; i++)
+          Padding(
+            key: ObjectKey(_witnesses[i]),
+            padding: const EdgeInsets.only(top: 10),
+            child: _WitnessCard(
+              number: i + 1,
+              entry: _witnesses[i],
+              onRemove: () => _removeWitness(i),
+              onChanged: () => setState(() {}),
+            ),
+          ),
+        if (_witnesses.length < _maxWitnesses)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _addWitness,
+              style: TextButton.styleFrom(foregroundColor: AppColors.forest700),
+              icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+              label: const Text(
+                'Add another witness',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+          ),
+      ],
       const SizedBox(height: 18),
       Container(
         padding: const EdgeInsets.all(13),
@@ -954,6 +999,69 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
         ),
       ),
     ];
+  }
+
+  // ---- Location ------------------------------------------------------------
+
+  /// What the claim records as the location: the typed landmark and the pin's
+  /// street address together, or the raw coordinates if neither is known.
+  String get _locationText {
+    final typed = _locationCtrl.text.trim();
+    final parts = [if (typed.isNotEmpty) typed, ?_pinAddress];
+    return parts.isEmpty ? (_coords ?? '') : parts.join(', ');
+  }
+
+  /// The pin moved: look its address up once the map has been still briefly,
+  /// ignoring answers for positions the pin has since left.
+  void _pinMoved(String coords) {
+    if (coords == _coords) return;
+    setState(() {
+      _coords = coords;
+      _pinAddress = null;
+      _addressLoading = true;
+    });
+    _addressTimer?.cancel();
+    _addressTimer = Timer(
+      const Duration(milliseconds: 700),
+      () => _lookupAddress(coords),
+    );
+  }
+
+  Future<void> _lookupAddress(String coords) async {
+    final seq = ++_addressSeq;
+    final latLng = coords.split(',').map(double.tryParse).toList();
+    if (latLng.length != 2 || latLng.contains(null)) return;
+    final address = await ref
+        .read(claimRepositoryProvider)
+        .addressFor(latLng[0]!, latLng[1]!);
+    if (!mounted || seq != _addressSeq) return;
+    setState(() {
+      _pinAddress = address;
+      _addressLoading = false;
+    });
+  }
+
+  // ---- Witnesses -----------------------------------------------------------
+
+  static const _maxWitnesses = 5;
+
+  /// Turning witnesses off hides them (and leaves them off the claim) without
+  /// losing what was typed, in case it's turned back on.
+  void _toggleWitnesses(bool on) => setState(() {
+    _hasWitnesses = on;
+    if (on && _witnesses.isEmpty) _witnesses.add(_WitnessEntry());
+  });
+
+  void _addWitness() => setState(() => _witnesses.add(_WitnessEntry()));
+
+  void _removeWitness(int i) {
+    final entry = _witnesses[i];
+    setState(() {
+      _witnesses.removeAt(i);
+      if (_witnesses.isEmpty) _hasWitnesses = false;
+    });
+    // Its fields are still mounted this frame; dispose once they're gone.
+    WidgetsBinding.instance.addPostFrameCallback((_) => entry.dispose());
   }
 
   int? _kobo(String raw) {
@@ -1541,10 +1649,13 @@ class _LocationPickerState extends State<_LocationPicker> {
   LatLng _center = _nigeria;
   bool _locating = false;
 
+  /// The default view is the middle of Nigeria, not a place. Nothing is
+  /// reported until GPS finds the user or they drag the map themselves.
+  bool _placed = false;
+
   @override
   void initState() {
     super.initState();
-    _report(_center); // ensure a value even if location is never granted
     WidgetsBinding.instance.addPostFrameCallback((_) => _locate());
   }
 
@@ -1577,6 +1688,7 @@ class _LocationPickerState extends State<_LocationPicker> {
           );
           final here = LatLng(pos.latitude, pos.longitude);
           _center = here;
+          _placed = true;
           _map.move(here, 16);
           _report(here);
         }
@@ -1606,7 +1718,8 @@ class _LocationPickerState extends State<_LocationPicker> {
                 ),
                 onPositionChanged: (camera, hasGesture) {
                   _center = camera.center;
-                  _report(_center);
+                  if (hasGesture) _placed = true;
+                  if (_placed) _report(_center);
                 },
               ),
               children: [travlaVectorTileLayer()],
@@ -1750,6 +1863,261 @@ class _DateTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Holds one witness's fields.
+class _WitnessEntry {
+  final name = TextEditingController();
+  final phone = TextEditingController();
+  final statement = TextEditingController();
+
+  /// A name and a reachable number: the insurer has to be able to call them.
+  bool get complete =>
+      name.text.trim().isNotEmpty &&
+      phone.text.replaceAll(RegExp(r'[^0-9]'), '').length >= 7;
+
+  void dispose() {
+    name.dispose();
+    phone.dispose();
+    statement.dispose();
+  }
+}
+
+class _WitnessToggle extends StatelessWidget {
+  const _WitnessToggle({required this.value, required this.onChanged});
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: value ? AppColors.forest50 : AppColors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: value ? AppColors.forest700 : AppColors.border,
+        ),
+      ),
+      child: SwitchListTile(
+        value: value,
+        onChanged: onChanged,
+        activeThumbColor: AppColors.forest700,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Text(
+          'Did anyone see it happen?',
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontSize: 14,
+            color: AppColors.ink,
+          ),
+        ),
+        subtitle: const Text(
+          'Add witnesses the insurer can call to back up your account.',
+          style: TextStyle(color: AppColors.muted, fontSize: 11.5),
+        ),
+      ),
+    );
+  }
+}
+
+class _WitnessCard extends StatelessWidget {
+  const _WitnessCard({
+    required this.number,
+    required this.entry,
+    required this.onRemove,
+    required this.onChanged,
+  });
+
+  final int number;
+  final _WitnessEntry entry;
+  final VoidCallback onRemove;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 6, 6, 14),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.person_outline_rounded,
+                size: 18,
+                color: AppColors.forest700,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Witness $number',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.ink,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Remove witness',
+                onPressed: onRemove,
+                icon: const Icon(Icons.close_rounded, size: 20),
+                color: AppColors.muted,
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Column(
+              children: [
+                TextField(
+                  controller: entry.name,
+                  textCapitalization: TextCapitalization.words,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(labelText: 'Full name'),
+                  onChanged: (_) => onChanged(),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: entry.phone,
+                  keyboardType: TextInputType.phone,
+                  textInputAction: TextInputAction.next,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[0-9+ ()-]')),
+                    LengthLimitingTextInputFormatter(20),
+                  ],
+                  decoration: const InputDecoration(
+                    labelText: 'Phone number',
+                    hintText: 'e.g. 0803 000 0000',
+                  ),
+                  onChanged: (_) => onChanged(),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: entry.statement,
+                  maxLines: 2,
+                  maxLength: 1000,
+                  decoration: const InputDecoration(
+                    labelText: 'What did they see? (optional)',
+                    alignLabelWithHint: true,
+                    counterText: '',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The pin's street address, shown under the map.
+class _PinAddress extends StatelessWidget {
+  const _PinAddress({
+    required this.placed,
+    required this.loading,
+    required this.address,
+  });
+
+  final bool placed;
+  final bool loading;
+  final String? address;
+
+  @override
+  Widget build(BuildContext context) {
+    final String text;
+    final Color color;
+    if (!placed) {
+      text = 'Finding where you are… or drag the map to the spot.';
+      color = AppColors.muted;
+    } else if (loading) {
+      text = 'Finding the address…';
+      color = AppColors.muted;
+    } else if (address != null) {
+      text = address!;
+      color = AppColors.ink;
+    } else {
+      text = 'No address found for this spot. Add a landmark below.';
+      color = AppColors.orangeDark;
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 1),
+          child: placed && loading
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Icon(
+                  Icons.place_rounded,
+                  size: 17,
+                  color: address != null ? AppColors.orange : AppColors.muted,
+                ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(
+              color: color,
+              fontSize: 13,
+              height: 1.35,
+              fontWeight: address != null && !loading
+                  ? FontWeight.w700
+                  : FontWeight.w500,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Whole naira with thousands separators as you type (10000 → 10,000),
+/// keeping the cursor next to the same digit.
+class _NairaFormatter extends TextInputFormatter {
+  static final _nonDigit = RegExp(r'[^0-9]');
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    var digits = newValue.text.replaceAll(_nonDigit, '');
+    if (digits.length > 12) return oldValue;
+    digits = digits.replaceFirst(RegExp(r'^0+(?=\d)'), '');
+    if (digits.isEmpty) return const TextEditingValue();
+
+    final formatted = digits.replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+      (_) => ',',
+    );
+    final end = newValue.selection.end.clamp(0, newValue.text.length);
+    final digitsAfter = newValue.text
+        .substring(end)
+        .replaceAll(_nonDigit, '')
+        .length;
+    var offset = formatted.length;
+    var seen = 0;
+    while (offset > 0 && seen < digitsAfter) {
+      offset--;
+      if (formatted[offset] != ',') seen++;
+    }
+    return TextEditingValue(
+      text: formatted,
+      selection: TextSelection.collapsed(offset: offset),
     );
   }
 }

@@ -178,6 +178,21 @@ class ClaimPolicyRef {
   }
 }
 
+/// Someone who saw the incident, with a phone the insurer can call.
+class ClaimWitness {
+  const ClaimWitness({required this.name, required this.phone, this.statement});
+
+  factory ClaimWitness.fromJson(Map<String, dynamic> json) => ClaimWitness(
+    name: json['name']?.toString() ?? '',
+    phone: json['phone']?.toString() ?? '',
+    statement: json['statement']?.toString(),
+  );
+
+  final String name;
+  final String phone;
+  final String? statement;
+}
+
 /// A motor-insurance claim. The list view populates a subset (vehicle, status,
 /// type, dates); the detail view carries the full record.
 class InsuranceClaim {
@@ -201,6 +216,7 @@ class InsuranceClaim {
     required this.fault,
     required this.otherVehiclePlate,
     required this.witnessInfo,
+    this.witnesses = const [],
     required this.estimatedCostNaira,
     required this.approvedAmountNaira,
     required this.excessNaira,
@@ -238,6 +254,7 @@ class InsuranceClaim {
   final String? fault;
   final String? otherVehiclePlate;
   final String? witnessInfo;
+  final List<ClaimWitness> witnesses;
   final String? estimatedCostNaira;
   final String? approvedAmountNaira;
   final String? excessNaira;
@@ -311,6 +328,11 @@ class InsuranceClaim {
       fault: json['fault']?.toString(),
       otherVehiclePlate: json['other_vehicle_plate']?.toString(),
       witnessInfo: json['witness_info']?.toString(),
+      witnesses:
+          (json['witnesses'] is List ? json['witnesses'] as List : const [])
+              .whereType<Map>()
+              .map((e) => ClaimWitness.fromJson(e.cast<String, dynamic>()))
+              .toList(growable: false),
       estimatedCostNaira: json['estimated_cost_naira']?.toString(),
       approvedAmountNaira: json['approved_amount_naira']?.toString(),
       excessNaira: json['excess_naira']?.toString(),

@@ -31,9 +31,9 @@ class ClaimsScreen extends ConsumerWidget {
         color: AppColors.forest700,
         onRefresh: () async {
           ref.invalidate(claimsListProvider);
-          await ref.read(claimsListProvider.future).catchError(
-            (_) => <InsuranceClaim>[],
-          );
+          await ref
+              .read(claimsListProvider.future)
+              .catchError((_) => <InsuranceClaim>[]);
         },
         child: claims.when(
           loading: () => const Center(child: CircularProgressIndicator()),
@@ -197,8 +197,18 @@ String _fmtDate(String? iso) {
   final date = DateTime.tryParse(iso);
   if (date == null) return iso;
   const months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
   ];
   return '${date.day} ${months[date.month - 1]} ${date.year}';
 }
