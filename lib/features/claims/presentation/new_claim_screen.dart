@@ -82,11 +82,13 @@ const _involvement = <({String value, String label, IconData icon})>[
 
 const _noticeWindowDays = 30;
 
-/// Guided claim filing. Built for the heat of the moment: say what happened,
-/// capture the scene, then (for collisions) who else was involved with their
-/// cover auto-checked on NIID, an eligibility verdict, the details, and a
-/// review. Evidence is held locally and uploaded when the draft is created on
-/// the final step.
+/// Guided claim filing in three steps, built for the heat of the moment:
+///  1. What happened: the type, vehicle and time, and for collisions who else
+///     was involved (their cover auto-checked on NIID) and who was at fault.
+///  2. Your cover: the eligibility verdict, with the liability acceptance when
+///     it's needed.
+///  3. Details: scene photos, where it happened and a description, then file.
+/// Evidence is held locally and uploaded when the draft is created.
 class NewClaimScreen extends ConsumerStatefulWidget {
   const NewClaimScreen({super.key, this.vehicleId});
 
@@ -97,13 +99,11 @@ class NewClaimScreen extends ConsumerStatefulWidget {
 }
 
 class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
+  static const _flow = ['what', 'cover', 'details'];
   static const _titles = {
     'what': 'What happened',
-    'scene': 'Scene',
-    'others': 'Who else',
-    'eligibility': 'Eligibility',
+    'cover': 'Your cover',
     'details': 'Details',
-    'review': 'Review',
   };
 
   int _step = 0;
@@ -171,15 +171,6 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
   bool get _asksOthers =>
       _claimType == null || _claimType == 'ACCIDENT' || _claimType == 'OTHER';
 
-  List<String> get _flow => [
-    'what',
-    'scene',
-    if (_asksOthers) 'others',
-    'eligibility',
-    'details',
-    'review',
-  ];
-
   String get _key => _flow[_step];
 
   bool get _thirdParty =>
@@ -197,13 +188,6 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
 
   bool get _isLate =>
       DateTime.now().difference(_incidentDate).inDays > _noticeWindowDays;
-
-  String get _typeLabel =>
-      _incidentTypes
-          .where((t) => t.value == _claimType)
-          .map((t) => t.label)
-          .firstOrNull ??
-      '—';
 
   // ---- Scene ---------------------------------------------------------------
 
@@ -430,10 +414,10 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
       case 'what':
         return _claimType != null &&
             _vehicleId != null &&
-            (!_isLate || _lateReasonCtrl.text.trim().isNotEmpty);
-      case 'others':
-        return _involved != null && (_involved == 'NONE' || _fault != null);
-      case 'eligibility':
+            (!_isLate || _lateReasonCtrl.text.trim().isNotEmpty) &&
+            (!_asksOthers ||
+                (_involved != null && (_involved == 'NONE' || _fault != null)));
+      case 'cover':
         if (_eligibility?.requiresLiability ?? false) return _liabilityAccepted;
         return _eligibility != null && !_assessing;
       case 'details':
@@ -451,7 +435,8 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
       return;
     }
     setState(() => _step++);
-    if (_key == 'eligibility') _assess();
+    // Re-run only when an answer changed since the last verdict.
+    if (_key == 'cover' && _eligibility == null) _assess();
   }
 
   /// Anything that feeds the verdict invalidates it.
@@ -524,43 +509,16 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
   List<Widget> _stepBody(AsyncValue<ClaimMeta> metaAsync) {
     switch (_key) {
       case 'what':
-        return _whatStep();
-      case 'scene':
-        return _sceneStep();
-      case 'others':
-        return _othersStep();
-      case 'eligibility':
+        return [..._whatStep(), if (_asksOthers) ..._othersSection()];
+      case 'cover':
         return _eligibilityStep();
-      case 'details':
-        return _detailsStep();
       default:
-        return _metaGated(metaAsync, _reviewStep);
+        return [
+          ..._sceneSection(),
+          const SizedBox(height: 22),
+          ..._detailsStep(metaAsync.value),
+        ];
     }
-  }
-
-  /// Only the last two steps need the reference data; if it's still loading (or
-  /// failed), show that inline instead of blocking the whole wizard.
-  List<Widget> _metaGated(
-    AsyncValue<ClaimMeta> meta,
-    List<Widget> Function(ClaimMeta) body,
-  ) {
-    return meta.when(
-      loading: () => const [
-        Padding(
-          padding: EdgeInsets.only(top: 40),
-          child: Center(child: CircularProgressIndicator()),
-        ),
-      ],
-      error: (error, _) => [
-        ClaimErrorState(
-          message: error is ApiFailure
-              ? error.message
-              : 'The claim form could not be loaded.',
-          onRetry: () => ref.invalidate(claimMetaProvider),
-        ),
-      ],
-      data: body,
-    );
   }
 
   // ---- What happened -------------------------------------------------------
@@ -629,7 +587,7 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
 
   // ---- Scene ---------------------------------------------------------------
 
-  List<Widget> _sceneStep() {
+  List<Widget> _sceneSection() {
     final theft = _claimType == 'THEFT';
     return [
       _Label(theft ? 'Photos (optional)' : 'Capture the scene'),
@@ -683,10 +641,11 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
     ];
   }
 
-  // ---- Who else ------------------------------------------------------------
+  // ---- Who else (collisions only, on the first step) -----------------------
 
-  List<Widget> _othersStep() {
+  List<Widget> _othersSection() {
     return [
+      const SizedBox(height: 22),
       const _Label('Who else was involved?'),
       ..._involvement.map(
         (o) => Padding(
@@ -817,7 +776,7 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
     ];
   }
 
-  // ---- Step 2: Eligibility -------------------------------------------------
+  // ---- Step 2: Your cover --------------------------------------------------
 
   List<Widget> _eligibilityStep() {
     if (_assessing) {
@@ -879,7 +838,8 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
 
   // ---- Step 3: Details -----------------------------------------------------
 
-  List<Widget> _detailsStep() {
+  List<Widget> _detailsStep(ClaimMeta? meta) {
+    final hasPoliceNo = _policeCtrl.text.trim().isNotEmpty;
     return [
       const _Label('Where did it happen?'),
       const Text(
@@ -941,6 +901,7 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
           labelText: 'Police report number',
           helperText: 'No report yet? We can get one for you when you submit.',
         ),
+        onChanged: (_) => setState(() {}),
       ),
       const SizedBox(height: 14),
       TextField(
@@ -960,41 +921,7 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
           alignLabelWithHint: true,
         ),
       ),
-    ];
-  }
-
-  // ---- Review --------------------------------------------------------------
-
-  List<Widget> _reviewStep(ClaimMeta meta) {
-    final hasPoliceNo = _policeCtrl.text.trim().isNotEmpty;
-    return [
-      _ReviewTile(label: 'Claim type', value: _typeLabel),
-      _ReviewTile(label: 'When', value: _prettyDateTime(_incidentDate)),
-      _ReviewTile(
-        label: 'Where',
-        value: _locationCtrl.text.trim().isNotEmpty
-            ? _locationCtrl.text.trim()
-            : (_coords ?? '—'),
-      ),
-      _ReviewTile(
-        label: 'Scene evidence',
-        value: '${_media.length} file${_media.length == 1 ? '' : 's'}',
-      ),
-      if (_asksOthers)
-        _ReviewTile(
-          label: 'Others involved',
-          value: switch (_involved) {
-            'VEHICLE' =>
-              '${_otherPlateCtrl.text.trim().isEmpty ? 'Unknown plate' : _otherPlateCtrl.text.trim()} · '
-                  '${_otherPartyInsured ? 'insured' : 'cover not confirmed'}',
-            'PROPERTY' => 'Someone\'s property or a person',
-            _ => 'No one else',
-          },
-        ),
-      if (_thirdParty) _ReviewTile(label: 'Fault', value: _faultLabel(_fault)),
-      if (_eligibility != null)
-        _ReviewTile(label: 'Verdict', value: _eligibility!.title),
-      const SizedBox(height: 16),
+      const SizedBox(height: 18),
       Container(
         padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
@@ -1014,7 +941,8 @@ class _NewClaimScreenState extends ConsumerState<NewClaimScreen> {
               child: Text(
                 'Filing saves a draft${_media.isEmpty ? '' : ' and uploads your ${_media.length} scene file${_media.length == 1 ? '' : 's'}'}. '
                 'On the next screen, upload your police report${hasPoliceNo ? '' : ' if you have one'} and submit free, '
-                'or submit without one and we get it for ₦${meta.policeReportFeeNaira} from your wallet.',
+                'or submit without one and we get it for '
+                '${meta == null ? 'a fee' : '₦${meta.policeReportFeeNaira}'} from your wallet.',
                 style: const TextStyle(
                   color: AppColors.forest800,
                   fontSize: 11.5,
@@ -1038,14 +966,6 @@ const _severities = ['minor', 'moderate', 'severe', 'critical'];
 
 String _titleCase(String s) =>
     s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
-
-String _faultLabel(String? f) => switch (f) {
-  'SELF' => 'I was at fault',
-  'OTHER' => 'The other party',
-  'SHARED' => 'Shared fault',
-  'UNSURE' => 'Not sure yet',
-  _ => '—',
-};
 
 String _prettyDateTime(DateTime d) {
   const months = [
@@ -1603,42 +1523,6 @@ class _LiabilityCheck extends StatelessWidget {
   }
 }
 
-class _ReviewTile extends StatelessWidget {
-  const _ReviewTile({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 9),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 118,
-            child: Text(
-              label,
-              style: const TextStyle(color: AppColors.muted, fontSize: 12.5),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(
-                color: AppColors.ink,
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 /// Map-based location picker: a fixed centre pin with the map panning beneath
 /// it, so the user drags the map to place the pin exactly — including for an
 /// incident that happened earlier, elsewhere. Reports the pin as "lat,lng".
@@ -1664,9 +1548,16 @@ class _LocationPickerState extends State<_LocationPicker> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _locate());
   }
 
-  void _report(LatLng c) => widget.onChanged(
-    '${c.latitude.toStringAsFixed(6)},${c.longitude.toStringAsFixed(6)}',
-  );
+  /// Reported after the frame: the first report comes from initState and the
+  /// map can fire position changes while laying out, both mid-build, when the
+  /// parent can't setState.
+  void _report(LatLng c) {
+    final value =
+        '${c.latitude.toStringAsFixed(6)},${c.longitude.toStringAsFixed(6)}';
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onChanged(value);
+    });
+  }
 
   Future<void> _locate() async {
     setState(() => _locating = true);

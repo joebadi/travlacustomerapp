@@ -98,44 +98,60 @@ Future<void> _dispose(WidgetTester tester) async {
 }
 
 void main() {
+  // A tall screen so the whole first step is built without scrolling.
+  void tall(WidgetTester tester) {
+    tester.view.physicalSize = const Size(1080, 4000);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+  }
+
+  testWidgets('theft goes straight to the cover verdict in three steps', (
+    tester,
+  ) async {
+    tall(tester);
+    final fake = await _pump(tester);
+
+    expect(find.text('Step 1 of 3'), findsOneWidget);
+    await tester.tap(find.text('Theft'));
+    await tester.pumpAndSettle();
+    // No "who else" questions for a stolen car.
+    expect(find.text('WHO ELSE WAS INVOLVED?'), findsNothing);
+    await _continue(tester);
+
+    expect(find.text('Step 2 of 3'), findsOneWidget);
+    expect(
+      find.text('You can claim on your comprehensive cover'),
+      findsOneWidget,
+    );
+    expect(fake.eligibilityCalls.single, {
+      'third_party_involved': false,
+      'fault': null,
+      'claim_type': 'THEFT',
+    });
+
+    // The details map keeps loading tiles, so don't wait for it to settle.
+    await tester.tap(find.text('Continue'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Step 3 of 3'), findsOneWidget);
+    expect(find.text('PHOTOS (OPTIONAL)'), findsOneWidget);
+    expect(find.text('File claim'), findsOneWidget);
+    await _dispose(tester);
+  });
+
   testWidgets(
-    'theft skips the other-driver questions and asks about theft cover',
+    'an accident asks who else and fault on the first step, fault only when someone was involved',
     (tester) async {
-      final fake = await _pump(tester);
-
-      expect(find.text('What happened'), findsOneWidget);
-      await tester.tap(find.text('Theft'));
-      await tester.pumpAndSettle();
-      await _continue(tester);
-
-      expect(find.text('PHOTOS (OPTIONAL)'), findsOneWidget);
-      expect(find.text('Step 2 of 5'), findsOneWidget);
-      await _continue(tester);
-
-      // Straight to the verdict: no "Who else" step for a stolen car.
-      expect(find.text('Eligibility'), findsOneWidget);
-      expect(fake.eligibilityCalls.single, {
-        'third_party_involved': false,
-        'fault': null,
-        'claim_type': 'THEFT',
-      });
-      await _dispose(tester);
-    },
-  );
-
-  testWidgets(
-    'an accident asks who else was involved, and fault only when someone was',
-    (tester) async {
+      tall(tester);
       final fake = await _pump(tester);
 
       await tester.tap(find.text('Accident'));
       await tester.pumpAndSettle();
-      await _continue(tester);
-      expect(find.text('Step 2 of 6'), findsOneWidget);
-      await _continue(tester);
-
       expect(find.text('WHO ELSE WAS INVOLVED?'), findsOneWidget);
       expect(find.text('WHO WAS AT FAULT?'), findsNothing);
+
+      // Can't move on until we know who else was involved.
+      await _continue(tester);
+      expect(find.text('Step 1 of 3'), findsOneWidget);
 
       await tester.tap(find.text('Someone\'s property or a person'));
       await tester.pumpAndSettle();
@@ -146,11 +162,18 @@ void main() {
       expect(find.text('WHO WAS AT FAULT?'), findsNothing);
       await _continue(tester);
 
+      expect(find.text('Step 2 of 3'), findsOneWidget);
       expect(fake.eligibilityCalls.single, {
         'third_party_involved': false,
         'fault': null,
         'claim_type': 'ACCIDENT',
       });
+
+      // Going back and forward without changing anything doesn't re-check.
+      await tester.tap(find.text('Back'));
+      await tester.pumpAndSettle();
+      await _continue(tester);
+      expect(fake.eligibilityCalls, hasLength(1));
       await _dispose(tester);
     },
   );
