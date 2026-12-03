@@ -230,6 +230,8 @@ class InsuranceClaim {
     this.policeReportFeeDue = false,
     this.travlaObtainsPoliceReport = false,
     this.acceptsEvidence = false,
+    this.sharingNotice,
+    this.sharingConsentAt,
     required this.vehicleName,
     required this.vehiclePlate,
     required this.policies,
@@ -283,6 +285,13 @@ class InsuranceClaim {
 
   /// Documents can still be added (until the insurer decides).
   final bool acceptsEvidence;
+
+  /// On drafts: who the claim is shared with and what, in the words the
+  /// claimant agrees to before submitting.
+  final String? sharingNotice;
+
+  /// When the claimant agreed to share the claim (on submitting).
+  final DateTime? sharingConsentAt;
 
   /// Required documents still missing before submission. The police report is
   /// never on this list: without one, Travla obtains it for the fee.
@@ -364,6 +373,12 @@ class InsuranceClaim {
       policeReportFeeDue: json['police_report_fee_due'] == true,
       travlaObtainsPoliceReport: json['travla_obtains_police_report'] == true,
       acceptsEvidence: json['accepts_evidence'] == true,
+      sharingNotice: json['sharing_notice'] is Map
+          ? (json['sharing_notice'] as Map)['text']?.toString()
+          : null,
+      sharingConsentAt: DateTime.tryParse(
+        json['sharing_consent_at']?.toString() ?? '',
+      ),
       vehicleName: name.isEmpty ? null : name,
       vehiclePlate: vehicleJson['plate_number']?.toString(),
       policies: mapList(json['policies'], ClaimPolicyRef.fromJson),

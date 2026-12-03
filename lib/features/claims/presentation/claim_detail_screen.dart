@@ -19,6 +19,7 @@ class ClaimDetailScreen extends ConsumerStatefulWidget {
 
 class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
   bool _busy = false;
+  bool _consent = false;
 
   void _snack(String message) {
     if (!mounted) return;
@@ -390,8 +391,20 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
                       ),
                       const SizedBox(height: 10),
                     ],
+                    if (claim.sharingNotice != null) ...[
+                      _SharingConsent(
+                        notice: claim.sharingNotice!,
+                        hasWitnesses: claim.witnesses.isNotEmpty,
+                        value: _consent,
+                        onChanged: (v) => setState(() => _consent = v),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     FilledButton.icon(
-                      onPressed: _busy || claim.missingDocuments.isNotEmpty
+                      onPressed:
+                          _busy ||
+                              claim.missingDocuments.isNotEmpty ||
+                              !_consent
                           ? null
                           : () => _submit(claim),
                       style: FilledButton.styleFrom(
@@ -1075,3 +1088,62 @@ String _fmtDate(String? iso) {
 
 String _titleCase(String s) =>
     s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
+
+/// What Travla shares about the claim, with whom, and the claimant's
+/// agreement to it. Submitting needs it ticked (Nigeria Data Protection Act).
+class _SharingConsent extends StatelessWidget {
+  const _SharingConsent({
+    required this.notice,
+    required this.hasWitnesses,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String notice;
+  final bool hasWitnesses;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 8, 6),
+      decoration: BoxDecoration(
+        color: AppColors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE4E7EC)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Who sees your claim',
+            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            notice,
+            style: const TextStyle(
+              fontSize: 12.5,
+              height: 1.45,
+              color: Color(0xFF475467),
+            ),
+          ),
+          CheckboxListTile(
+            value: value,
+            onChanged: (v) => onChanged(v ?? false),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            dense: true,
+            title: Text(
+              hasWitnesses
+                  ? 'I agree to Travla sharing my claim this way, and my witnesses know they may be contacted.'
+                  : 'I agree to Travla sharing my claim this way.',
+              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

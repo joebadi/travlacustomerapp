@@ -103,6 +103,8 @@ class ClaimRepository {
     return _guard(() async {
       final response = await _apiClient.dio.post<Map<String, dynamic>>(
         '/claims/$claimId/submit',
+        // The claimant agreed to share the claim with the insurer (required).
+        data: {'consent': true},
       );
       return InsuranceClaim.fromJson(_dataMap(response.data));
     });
