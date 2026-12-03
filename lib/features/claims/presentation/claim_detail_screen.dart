@@ -156,6 +156,114 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
     }, done: 'Claim submitted.');
   }
 
+  Future<void> _withdrawConsent(InsuranceClaim claim) async {
+    final insurer = _insurerName(claim);
+    final ok = await _confirm(
+      'Stop sharing this claim?',
+      'Stop sharing',
+      body:
+          'Travla will stop sharing this claim: $insurer loses access to it on '
+          'Travla and is told to stop, and nothing more is sent to them. Your '
+          'claim can\'t move forward while sharing is stopped, but you can agree '
+          'again later.\n\nWhat they already received stays with them under '
+          'their own data-protection duties. You can ask them to delete it.',
+    );
+    if (!ok) return;
+    await _run(() async {
+      await ref.read(claimRepositoryProvider).withdrawConsent(widget.claimId);
+      _refresh();
+    }, done: 'Sharing stopped.');
+  }
+
+  Future<void> _restoreConsent() async {
+    await _run(() async {
+      await ref.read(claimRepositoryProvider).restoreConsent(widget.claimId);
+      setState(() => _consent = false);
+      _refresh();
+    }, done: 'Your claim is shared again.');
+  }
+
+  String _insurerName(InsuranceClaim claim) {
+    final provider = claim.policies.isEmpty
+        ? null
+        : claim.policies.first.provider;
+    return (provider == null || provider.isEmpty) ? 'the insurer' : provider;
+  }
+
+  /// Consent to share: when it was given, and a way to withdraw it; or, once
+  /// withdrawn, the wording to agree to again.
+  Widget _sharingCard(InsuranceClaim claim) {
+    String day(DateTime d) {
+      final local = d.toLocal();
+      return '${local.day}/${local.month}/${local.year}';
+    }
+
+    final withdrawn = claim.sharingWithdrawnAt;
+    if (withdrawn != null) {
+      return _Section(
+        title: 'Sharing stopped',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'You withdrew consent on ${day(withdrawn)}. Travla has stopped '
+              'sharing this claim with ${_insurerName(claim)}, so it can\'t move forward.',
+              style: const TextStyle(
+                color: AppColors.orangeDark,
+                fontSize: 12.5,
+                height: 1.45,
+              ),
+            ),
+            if (claim.sharingNotice != null) ...[
+              const SizedBox(height: 12),
+              _SharingConsent(
+                notice: claim.sharingNotice!,
+                hasWitnesses: claim.witnesses.isNotEmpty,
+                value: _consent,
+                onChanged: (v) => setState(() => _consent = v),
+              ),
+              const SizedBox(height: 10),
+              FilledButton(
+                onPressed: _busy || !_consent ? null : _restoreConsent,
+                child: const Text('Share again and continue'),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    final agreed = claim.sharingConsentAt;
+    return _Section(
+      title: 'Sharing',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            agreed != null
+                ? 'You agreed on ${day(agreed)} to Travla sharing this claim with ${_insurerName(claim)}.'
+                : 'Travla shares this claim with ${_insurerName(claim)} so they can process it.',
+            style: const TextStyle(
+              color: AppColors.muted,
+              fontSize: 12.5,
+              height: 1.45,
+            ),
+          ),
+          if (claim.canWithdrawConsent) ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton(
+                onPressed: _busy ? null : () => _withdrawConsent(claim),
+                child: const Text('Withdraw consent'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Future<void> _deleteDraft() async {
     final ok = await _confirm(
       'Delete this draft?',
@@ -373,7 +481,12 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
                   const SizedBox(height: 14),
                   _evidenceCard(claim),
                   const SizedBox(height: 14),
-                  _messagesCard(),
+                  if (claim.status != 'DRAFT' &&
+                      claim.status != 'PENDING_PAYMENT') ...[
+                    _sharingCard(claim),
+                    const SizedBox(height: 14),
+                  ],
+                  _messagesCard(claim),
                   if (claim.isDecided || claim.disputes.isNotEmpty) ...[
                     const SizedBox(height: 14),
                     _disputesCard(claim),
@@ -772,12 +885,15 @@ class _ClaimDetailScreenState extends ConsumerState<ClaimDetailScreen> {
     );
   }
 
-  Widget _messagesCard() {
+  Widget _messagesCard(InsuranceClaim claim) {
     final thread = ref.watch(claimThreadProvider(widget.claimId));
     return _Section(
       title: 'Correspondence',
       trailing: TextButton.icon(
-        onPressed: _busy ? null : _postMessage,
+        // Nothing can be sent to the insurer while sharing is stopped.
+        onPressed: _busy || claim.sharingWithdrawnAt != null
+            ? null
+            : _postMessage,
         icon: const Icon(Icons.reply_rounded, size: 18),
         label: const Text('Reply'),
       ),

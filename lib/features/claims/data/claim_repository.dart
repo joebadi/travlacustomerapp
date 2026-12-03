@@ -110,6 +110,27 @@ class ClaimRepository {
     });
   }
 
+  /// Stop Travla sharing the claim with the insurer.
+  Future<InsuranceClaim> withdrawConsent(String claimId) async {
+    return _guard(() async {
+      final response = await _apiClient.dio.post<Map<String, dynamic>>(
+        '/claims/$claimId/consent/withdraw',
+      );
+      return InsuranceClaim.fromJson(_dataMap(response.data));
+    });
+  }
+
+  /// Agree to share the claim again after withdrawing.
+  Future<InsuranceClaim> restoreConsent(String claimId) async {
+    return _guard(() async {
+      final response = await _apiClient.dio.post<Map<String, dynamic>>(
+        '/claims/$claimId/consent',
+        data: {'consent': true},
+      );
+      return InsuranceClaim.fromJson(_dataMap(response.data));
+    });
+  }
+
   Future<void> destroy(String claimId) async {
     return _guard(() async {
       await _apiClient.dio.delete('/claims/$claimId');

@@ -232,6 +232,8 @@ class InsuranceClaim {
     this.acceptsEvidence = false,
     this.sharingNotice,
     this.sharingConsentAt,
+    this.sharingWithdrawnAt,
+    this.canWithdrawConsent = false,
     required this.vehicleName,
     required this.vehiclePlate,
     required this.policies,
@@ -292,6 +294,12 @@ class InsuranceClaim {
 
   /// When the claimant agreed to share the claim (on submitting).
   final DateTime? sharingConsentAt;
+
+  /// When the claimant withdrew consent. Sharing stays stopped (and the
+  /// claim can't move) until they agree again.
+  final DateTime? sharingWithdrawnAt;
+
+  final bool canWithdrawConsent;
 
   /// Required documents still missing before submission. The police report is
   /// never on this list: without one, Travla obtains it for the fee.
@@ -379,6 +387,10 @@ class InsuranceClaim {
       sharingConsentAt: DateTime.tryParse(
         json['sharing_consent_at']?.toString() ?? '',
       ),
+      sharingWithdrawnAt: DateTime.tryParse(
+        json['sharing_withdrawn_at']?.toString() ?? '',
+      ),
+      canWithdrawConsent: json['can_withdraw_consent'] == true,
       vehicleName: name.isEmpty ? null : name,
       vehiclePlate: vehicleJson['plate_number']?.toString(),
       policies: mapList(json['policies'], ClaimPolicyRef.fromJson),
