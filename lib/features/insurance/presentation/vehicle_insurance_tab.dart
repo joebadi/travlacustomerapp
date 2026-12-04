@@ -1,13 +1,10 @@
-import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:travla_customer_app/app/theme/app_colors.dart';
-import 'package:travla_customer_app/core/auth/auth_controller.dart';
 import 'package:travla_customer_app/core/network/api_failure.dart';
 import 'package:travla_customer_app/features/claims/data/claim_repository.dart';
 import 'package:travla_customer_app/features/claims/domain/claim_models.dart';
@@ -17,6 +14,7 @@ import 'package:travla_customer_app/features/insurance/data/insurance_repository
 import 'package:travla_customer_app/features/insurance/domain/insurance_models.dart';
 import 'package:travla_customer_app/features/insurance/presentation/insurance_widgets.dart';
 import 'package:travla_customer_app/features/vehicles/presentation/document_viewer_screen.dart';
+import 'package:travla_customer_app/features/vehicles/data/document_file_repository.dart';
 
 /// Minimal insurance workspace for one vehicle.
 ///
@@ -44,15 +42,32 @@ class _VehicleInsuranceTabState extends ConsumerState<VehicleInsuranceTab> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _openDocument(String? url) {
-    final value = url?.trim();
+  void _openDocument(InsurancePolicy policy) {
+    final value = policy.documentUrl?.trim();
     if (value == null || value.isEmpty) return;
     final uri = Uri.tryParse(value);
-    if (uri == null || !uri.hasScheme) return;
+    if (uri == null) return;
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) =>
-            DocumentViewerScreen(url: value, title: 'Insurance certificate'),
+        builder: (_) => DocumentViewerScreen(
+          url: value,
+          mimeType: policy.documentMime,
+          title: 'Insurance certificate',
+          refreshSource: () async {
+            final insurance = await ref
+                .read(insuranceRepositoryProvider)
+                .forVehicle(widget.vehicleId);
+            final updated = insurance.policies
+                .where((item) => item.id == policy.id)
+                .firstOrNull;
+            final url = updated?.documentUrl;
+            if (url == null || url.trim().isEmpty) return null;
+            return DocumentFileSource(
+              url: url,
+              mimeType: updated?.documentMime,
+            );
+          },
+        ),
       ),
     );
   }
@@ -221,7 +236,7 @@ class _VehicleInsuranceTabState extends ConsumerState<VehicleInsuranceTab> {
     final card = _PolicyCard(
       policy: policy,
       claims: claims,
-      onViewDocument: () => _openDocument(policy.documentUrl),
+      onViewDocument: () => _openDocument(policy),
       onCertificate: () => _openPolicy(policy),
       onEdit: policy.isVerified ? null : () => _openPolicy(policy),
       onRenew: (allowRenew && policy.canRenew)
@@ -255,138 +270,90 @@ class _VehicleInsuranceTabState extends ConsumerState<VehicleInsuranceTab> {
       DateTime.tryParse(value ?? '') ?? DateTime(1900);
 }
 
-/// Active-policies title + two icon actions (add existing / buy new). Each
-/// action is icon-only; the first tap expands it to a full labelled button, and
-/// a second tap runs it. Opening one collapses the other.
-class _ActivePoliciesHeader extends StatefulWidget {
+/// Clear, single-tap policy actions that also fit compact screens.
+class _ActivePoliciesHeader extends StatelessWidget {
   const _ActivePoliciesHeader({
     required this.count,
     required this.onAdd,
     required this.onBuy,
   });
-
   final int count;
   final VoidCallback onAdd;
   final VoidCallback onBuy;
 
   @override
-  State<_ActivePoliciesHeader> createState() => _ActivePoliciesHeaderState();
-}
-
-class _ActivePoliciesHeaderState extends State<_ActivePoliciesHeader> {
-  int? _open; // 0 = add, 1 = buy, null = both collapsed
-  Timer? _collapseTimer;
-
-  @override
-  void dispose() {
-    _collapseTimer?.cancel();
-    super.dispose();
-  }
-
-  void _handle(int index, VoidCallback action) {
-    if (_open == index) {
-      action();
-      _collapseTimer?.cancel();
-      setState(() => _open = null);
-      return;
-    }
-    setState(() => _open = index);
-    _collapseTimer?.cancel();
-    _collapseTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted) setState(() => _open = null);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        const Text(
-          'Active Policies',
-          style: TextStyle(
-            color: AppColors.ink,
-            fontSize: 16,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-        const SizedBox(width: 8),
-        _CountBadge(count: widget.count),
-        const Spacer(),
-        _ExpandingAction(
-          icon: Icons.note_add_outlined,
-          label: 'Add existing',
-          color: AppColors.forest700,
-          expanded: _open == 0,
-          onTap: () => _handle(0, widget.onAdd),
-        ),
-        const SizedBox(width: 8),
-        // Buy stays open with its label showing, and acts on a single tap —
-        // it's the primary action, so it shouldn't need the expand handshake.
-        _ExpandingAction(
-          icon: Icons.add_shopping_cart_rounded,
-          label: 'Buy policy',
-          color: AppColors.orange,
-          expanded: true,
-          onTap: widget.onBuy,
-        ),
-      ],
-    );
-  }
-}
-
-class _ExpandingAction extends StatelessWidget {
-  const _ExpandingAction({
-    required this.icon,
-    required this.label,
-    required this.color,
-    required this.expanded,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final Color color;
-  final bool expanded;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: expanded ? color : color.withValues(alpha: .12),
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: AnimatedSize(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: expanded ? 12 : 8,
-              vertical: 8,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, size: 18, color: expanded ? Colors.white : color),
-                if (expanded) ...[
-                  const SizedBox(width: 6),
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
-              ],
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Row(
+        children: [
+          const Expanded(
+            child: Text(
+              'Active Policies',
+              style: TextStyle(
+                color: AppColors.ink,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -.4,
+              ),
             ),
           ),
-        ),
+          _CountBadge(count: count),
+        ],
       ),
-    );
-  }
+      const SizedBox(height: 5),
+      const Text(
+        'Your current insurance cover',
+        style: TextStyle(color: AppColors.muted, fontSize: 12),
+      ),
+      const SizedBox(height: 16),
+      Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: onAdd,
+              icon: const Icon(Icons.note_add_outlined, size: 18),
+              label: const Text('Add existing', textAlign: TextAlign.center),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(44),
+                foregroundColor: AppColors.forest700,
+                backgroundColor: AppColors.white,
+                side: const BorderSide(color: AppColors.border),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                textStyle: const TextStyle(
+                  fontFamily: 'Roboto',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: onBuy,
+              icon: const Icon(Icons.add_shopping_cart_rounded, size: 18),
+              label: const Text('Buy policy', textAlign: TextAlign.center),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(44),
+                backgroundColor: AppColors.forest700,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                textStyle: const TextStyle(
+                  fontFamily: 'Roboto',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ],
+  );
 }
 
 class _ExpiredHeader extends StatelessWidget {
@@ -413,8 +380,9 @@ class _ExpiredHeader extends StatelessWidget {
               'Expired Policies',
               style: TextStyle(
                 color: AppColors.ink,
-                fontSize: 16,
-                fontWeight: FontWeight.w900,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -.4,
               ),
             ),
             const SizedBox(width: 8),
@@ -519,124 +487,216 @@ class _PolicyCard extends StatelessWidget {
       if (_hasAmount(policy.premiumNaira)) '₦${policy.premiumNaira}',
     ];
 
+    final hasDocument =
+        policy.hasDocument && policy.documentUrl?.isNotEmpty == true;
     return Container(
-      padding: const EdgeInsets.all(13),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.white,
-        borderRadius: BorderRadius.circular(17),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(color: AppColors.border),
         boxShadow: [
           BoxShadow(
-            color: AppColors.ink.withValues(alpha: .035),
-            blurRadius: 14,
-            offset: const Offset(0, 5),
+            color: AppColors.ink.withValues(alpha: .025),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _CertificateThumbnail(
-            policy: policy,
-            onView: onViewDocument,
-            onCertificate: onCertificate,
-          ),
-          const SizedBox(width: 13),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Coverage type on one line (scrolls if it overflows) + the
-                // status and verified labels pinned to the top-right.
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                      child: _MarqueeText(
-                        text: policy.coverageLabel ?? 'Insurance policy',
-                        style: const TextStyle(
-                          color: AppColors.ink,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                    if (!policy.isPending && policy.isVerified) ...[
-                      const _OpaqueBadge(
-                        label: 'VERIFIED',
-                        color: AppColors.forest700,
-                      ),
-                      const SizedBox(width: 5),
-                    ],
-                    _OpaqueBadge(
-                      label: policy.isPending
-                          ? 'Being arranged'
-                          : policy.statusLabel,
-                      color: statusColor,
-                    ),
-                  ],
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  policy.coverageLabel ?? 'Insurance policy',
+                  style: const TextStyle(
+                    color: AppColors.ink,
+                    fontSize: 16,
+                    height: 1.3,
+                    letterSpacing: -.3,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
-                const SizedBox(height: 10),
-                if (policy.isPending)
-                  const Text(
-                    'An agent is arranging this cover. The policy details '
-                    'and certificate will appear when it is issued.',
+              ),
+              const SizedBox(width: 12),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 108),
+                child: _OpaqueBadge(
+                  label: policy.isPending
+                      ? 'Being arranged'
+                      : policy.statusLabel,
+                  color: statusColor,
+                ),
+              ),
+            ],
+          ),
+          if (!policy.isPending && policy.isVerified) ...[
+            const SizedBox(height: 7),
+            const Row(
+              children: [
+                Icon(
+                  Icons.verified_outlined,
+                  size: 14,
+                  color: AppColors.forest700,
+                ),
+                SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    'Verified record',
                     style: TextStyle(
-                      color: AppColors.muted,
-                      fontSize: 10.5,
-                      height: 1.4,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.forest700,
                     ),
-                  )
-                else ...[
-                  _FactRow(label: 'Insurer', value: insurer),
-                  const SizedBox(height: 6),
-                  _FactRow(
-                    label: 'Policy number',
-                    value: policy.policyNumber ?? '—',
                   ),
-                  const SizedBox(height: 6),
-                  _FactRow(label: 'Cover period', value: _period(policy)),
-                  if (money.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    _FactRow(label: 'Premium', value: money.first),
-                  ],
-                  if (_hasAmount(policy.excessNaira)) ...[
-                    const SizedBox(height: 6),
-                    _FactRow(label: 'Excess', value: '₦${policy.excessNaira}'),
-                  ],
-                  if (claims.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    _ClaimsChip(claims: claims),
-                  ],
-                ],
-                if (onRenew != null || onEdit != null) ...[
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (onRenew != null)
-                        _CompactAction(
-                          label: 'Renew',
-                          icon: Icons.autorenew_rounded,
-                          color: AppColors.orangeDark,
-                          onPressed: onRenew!,
-                        ),
-                      if (onEdit != null)
-                        _CompactAction(
-                          label: 'Edit',
-                          icon: Icons.edit_outlined,
-                          color: AppColors.forest700,
-                          onPressed: onEdit!,
-                        ),
-                    ],
-                  ),
-                ],
+                ),
               ],
             ),
+          ],
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _CertificateThumbnail(
+                policy: policy,
+                onView: onViewDocument,
+                onCertificate: onCertificate,
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (policy.isPending)
+                      const Text(
+                        'Your cover is being arranged. The policy details and certificate will appear once issued.',
+                        style: TextStyle(
+                          color: AppColors.muted,
+                          fontSize: 12,
+                          height: 1.5,
+                        ),
+                      )
+                    else ...[
+                      _FactRow(label: 'Insurer', value: insurer),
+                      const SizedBox(height: 12),
+                      _FactRow(
+                        label: 'Policy number',
+                        value: policy.policyNumber ?? 'Not provided',
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
           ),
+          if (!policy.isPending) ...[
+            const SizedBox(height: 16),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              decoration: BoxDecoration(
+                color: AppColors.canvas,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.date_range_outlined,
+                    color: AppColors.muted,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Cover period',
+                          style: TextStyle(
+                            color: AppColors.muted,
+                            fontSize: 10.5,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          _period(policy),
+                          style: const TextStyle(
+                            color: AppColors.ink,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (money.isNotEmpty || _hasAmount(policy.excessNaira)) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 18,
+                runSpacing: 10,
+                children: [
+                  if (money.isNotEmpty)
+                    _FactRow(label: 'Premium', value: money.first),
+                  if (_hasAmount(policy.excessNaira))
+                    _FactRow(label: 'Excess', value: '₦${policy.excessNaira}'),
+                ],
+              ),
+            ],
+            if (claims.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              _ClaimsChip(claims: claims),
+            ],
+          ],
+          if (!policy.isPending || onRenew != null || onEdit != null) ...[
+            const Padding(
+              padding: EdgeInsets.only(top: 14, bottom: 4),
+              child: Divider(height: 1, color: AppColors.border),
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                if (hasDocument)
+                  _CompactAction(
+                    label: 'View certificate',
+                    icon: Icons.description_outlined,
+                    color: AppColors.forest700,
+                    onPressed: onViewDocument,
+                  ),
+                if (!policy.isPending)
+                  _CompactAction(
+                    label: hasDocument ? 'Replace' : 'Upload certificate',
+                    icon: hasDocument
+                        ? Icons.upload_file_outlined
+                        : Icons.file_upload_outlined,
+                    color: AppColors.muted,
+                    onPressed: onCertificate,
+                  ),
+                if (onRenew != null)
+                  _CompactAction(
+                    label: 'Renew',
+                    icon: Icons.autorenew_rounded,
+                    color: AppColors.orangeDark,
+                    onPressed: onRenew,
+                  ),
+                if (onEdit != null)
+                  _CompactAction(
+                    label: 'Edit',
+                    icon: Icons.edit_outlined,
+                    color: AppColors.muted,
+                    onPressed: onEdit,
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -712,88 +772,6 @@ class _ClaimsChip extends StatelessWidget {
   }
 }
 
-/// A single, non-wrapping line that scrolls left↔right when the text is wider
-/// than the space available, so long coverage names stay on one line.
-class _MarqueeText extends StatefulWidget {
-  const _MarqueeText({required this.text, required this.style});
-
-  final String text;
-  final TextStyle style;
-
-  @override
-  State<_MarqueeText> createState() => _MarqueeTextState();
-}
-
-class _MarqueeTextState extends State<_MarqueeText>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(vsync: this);
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final painter = TextPainter(
-          text: TextSpan(text: widget.text, style: widget.style),
-          maxLines: 1,
-          textDirection: TextDirection.ltr,
-        )..layout();
-
-        final overflow = painter.width > constraints.maxWidth;
-        if (!overflow) {
-          if (_controller.isAnimating) _controller.stop();
-          return Text(
-            widget.text,
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.clip,
-            style: widget.style,
-          );
-        }
-
-        final distance = painter.width - constraints.maxWidth + 8;
-        _controller.duration = Duration(
-          milliseconds: (distance * 45).round().clamp(2500, 12000),
-        );
-        if (!_controller.isAnimating) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && !_controller.isAnimating) {
-              _controller.repeat(reverse: true);
-            }
-          });
-        }
-
-        return ClipRect(
-          child: AnimatedBuilder(
-            animation: _controller,
-            builder: (_, _) => Align(
-              alignment: Alignment.centerLeft,
-              child: Transform.translate(
-                offset: Offset(
-                  -distance * Curves.easeInOut.transform(_controller.value),
-                  0,
-                ),
-                child: Text(
-                  widget.text,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.visible,
-                  style: widget.style,
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
 const double _thumbW = 84;
 const double _thumbH = 106;
 
@@ -815,66 +793,73 @@ class _CertificateThumbnail extends StatelessWidget {
 
     // The certificate action is overlaid ON the thumbnail (no caption below),
     // so it never leaves whitespace beside the policy facts. Square edges.
-    return SizedBox(
-      width: _thumbW,
-      height: _thumbH,
-      child: Material(
-        color: hasDocument ? AppColors.ink : AppColors.forest50,
-        clipBehavior: Clip.antiAlias,
-        child: policy.isPending
-            ? const _CertPreview(url: null, mime: null)
-            : hasDocument
-            ? Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Tap the preview to view the full certificate.
-                  InkWell(
-                    onTap: onView,
-                    child: _CertPreview(
-                      url: policy.documentUrl,
-                      mime: policy.documentMime,
-                    ),
-                  ),
-                  // A slim "Replace" action pinned to the bottom edge.
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: _OverlayAction(
-                      icon: Icons.autorenew_rounded,
-                      label: 'Replace',
-                      onTap: onCertificate,
-                    ),
-                  ),
-                ],
-              )
-            // No certificate yet — the whole tile is the upload action.
-            : InkWell(
-                onTap: onCertificate,
-                child: const Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.file_upload_outlined,
-                        color: AppColors.forest700,
-                        size: 26,
-                      ),
-                      SizedBox(height: 6),
-                      Text(
-                        'Upload\nCertificate',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: AppColors.forest700,
-                          fontSize: 10.5,
-                          height: 1.15,
-                          fontWeight: FontWeight.w800,
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: SizedBox(
+        width: _thumbW,
+        height: _thumbH,
+        child: Material(
+          color: hasDocument ? AppColors.ink : AppColors.forest50,
+          clipBehavior: Clip.antiAlias,
+          child: policy.isPending
+              ? const _CertPreview(url: null, mime: null)
+              : hasDocument
+              ? Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // Tap the preview to view the full certificate.
+                    Semantics(
+                      button: true,
+                      label: 'View insurance certificate',
+                      child: InkWell(
+                        onTap: onView,
+                        child: _CertPreview(
+                          url: policy.documentUrl,
+                          mime: policy.documentMime,
                         ),
                       ),
-                    ],
+                    ),
+                    // Explicit viewing action; replacement lives in the card footer.
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: _OverlayAction(
+                        icon: Icons.open_in_full_rounded,
+                        label: 'View',
+                        onTap: onView,
+                      ),
+                    ),
+                  ],
+                )
+              // No certificate yet — the whole tile is the upload action.
+              : InkWell(
+                  onTap: onCertificate,
+                  child: const Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.file_upload_outlined,
+                          color: AppColors.forest700,
+                          size: 26,
+                        ),
+                        SizedBox(height: 6),
+                        Text(
+                          'Upload\nCertificate',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: AppColors.forest700,
+                            fontSize: 10.5,
+                            height: 1.15,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
+        ),
       ),
     );
   }
@@ -905,12 +890,14 @@ class _OverlayAction extends StatelessWidget {
           children: [
             Icon(icon, size: 12, color: AppColors.forest700),
             const SizedBox(width: 4),
-            Text(
-              label,
-              style: const TextStyle(
-                color: AppColors.forest700,
-                fontSize: 9.5,
-                fontWeight: FontWeight.w900,
+            Flexible(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  color: AppColors.forest700,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w900,
+                ),
               ),
             ),
           ],
@@ -934,91 +921,77 @@ class _CertPreview extends ConsumerStatefulWidget {
 }
 
 class _CertPreviewState extends ConsumerState<_CertPreview> {
-  // First-page renders are cached across rebuilds (the card rebuilds often).
   static final Map<String, Uint8List> _pdfCache = {};
-  Uint8List? _pdfBytes;
-  bool _rendering = false;
-
-  bool get _isPdf {
-    final mime = widget.mime?.toLowerCase() ?? '';
-    if (mime.contains('pdf')) return true;
-    if (mime.startsWith('image/')) return false;
-    return (widget.url ?? '').toLowerCase().contains('.pdf');
-  }
+  Uint8List? _preview;
+  int _generation = 0;
 
   @override
   void initState() {
     super.initState();
-    if (widget.url != null && _isPdf) _loadPdf();
+    if (widget.url != null) _load();
   }
 
   @override
   void didUpdateWidget(covariant _CertPreview old) {
     super.didUpdateWidget(old);
-    if (old.url != widget.url) {
-      _pdfBytes = null;
-      if (widget.url != null && _isPdf) _loadPdf();
+    if (old.url != widget.url || old.mime != widget.mime) {
+      _generation++;
+      _preview = null;
+      if (widget.url != null) _load();
     }
   }
 
-  Future<void> _loadPdf() async {
+  Future<void> _load() async {
+    final generation = ++_generation;
     final url = widget.url!;
     final cached = _pdfCache[url];
     if (cached != null) {
-      setState(() => _pdfBytes = cached);
+      setState(() => _preview = cached);
       return;
     }
-    if (_rendering) return;
-    _rendering = true;
     try {
-      final response = await ref
-          .read(apiClientProvider)
-          .dio
-          .get<List<int>>(
-            url,
-            options: Options(responseType: ResponseType.bytes),
-          );
-      final doc = await PdfDocument.openData(
-        Uint8List.fromList(response.data ?? const []),
-      );
-      final page = await doc.getPage(1);
-      final image = await page.render(
-        width: page.width * 2,
-        height: page.height * 2,
-        format: PdfPageImageFormat.png,
-      );
-      await page.close();
-      await doc.close();
-      final bytes = image?.bytes;
-      if (bytes != null) _pdfCache[url] = bytes;
-      if (mounted) setState(() => _pdfBytes = bytes);
+      final file = await ref
+          .read(documentFileRepositoryProvider)
+          .load(DocumentFileSource(url: url, mimeType: widget.mime));
+      Uint8List? preview;
+      if (file.kind == DocumentFileKind.image) {
+        preview = file.bytes;
+      } else if (file.kind == DocumentFileKind.pdf) {
+        final document = await PdfDocument.openData(file.bytes);
+        try {
+          final page = await document.getPage(1);
+          try {
+            final image = await page.render(
+              width: page.width * 2,
+              height: page.height * 2,
+              format: PdfPageImageFormat.png,
+            );
+            preview = image?.bytes;
+          } finally {
+            await page.close();
+          }
+        } finally {
+          await document.close();
+        }
+        if (preview != null) _pdfCache[url] = preview;
+      }
+      if (mounted && generation == _generation) {
+        setState(() => _preview = preview);
+      }
     } catch (_) {
-      // Leave the placeholder in place.
-    } finally {
-      _rendering = false;
+      // Keep the fallback while the full viewer offers retry/link refresh.
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (widget.url == null) return const _PreviewFallback();
-
-    if (_isPdf) {
-      if (_pdfBytes != null) {
-        return Image.memory(_pdfBytes!, fit: BoxFit.cover, width: _thumbW);
-      }
-      return const _PreviewFallback();
-    }
-
-    return Image.network(
-      widget.url!,
-      fit: BoxFit.cover,
-      width: _thumbW,
-      loadingBuilder: (context, child, progress) =>
-          progress == null ? child : const _PreviewFallback(),
-      errorBuilder: (_, _, _) => const _PreviewFallback(),
-    );
-  }
+  Widget build(BuildContext context) => _preview == null
+      ? const _PreviewFallback()
+      : Image.memory(
+          _preview!,
+          fit: BoxFit.cover,
+          width: _thumbW,
+          errorBuilder: (_, _, _) => const _PreviewFallback(),
+        );
 }
 
 class _PreviewFallback extends StatelessWidget {
@@ -1045,66 +1018,53 @@ class _PreviewFallback extends StatelessWidget {
   }
 }
 
-/// Label on the left, value pinned to the far right of the same line.
+/// Compact stacked facts avoid long insurer names colliding with their labels.
 class _FactRow extends StatelessWidget {
   const _FactRow({required this.label, required this.value});
-
   final String label;
   final String value;
-
   @override
-  Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(color: AppColors.muted, fontSize: 10.5),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        label,
+        style: const TextStyle(color: AppColors.muted, fontSize: 10.5),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        value,
+        style: const TextStyle(
+          color: AppColors.ink,
+          fontSize: 12.5,
+          height: 1.4,
+          fontWeight: FontWeight.w600,
         ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            value,
-            textAlign: TextAlign.right,
-            style: const TextStyle(
-              color: AppColors.ink,
-              fontSize: 11,
-              height: 1.25,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
+      ),
+    ],
+  );
 }
 
-/// A fully-opaque status/verified pill with white text.
 class _OpaqueBadge extends StatelessWidget {
   const _OpaqueBadge({required this.label, required this.color});
-
   final String label;
   final Color color;
-
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: .08),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Text(
+      label,
+      style: TextStyle(
         color: color,
-        borderRadius: BorderRadius.circular(20),
+        fontSize: 10.5,
+        fontWeight: FontWeight.w700,
       ),
-      child: Text(
-        label,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 8.5,
-          letterSpacing: .3,
-          fontWeight: FontWeight.w900,
-        ),
-      ),
-    );
-  }
+    ),
+  );
 }
 
 class _CompactAction extends StatelessWidget {
@@ -1114,37 +1074,26 @@ class _CompactAction extends StatelessWidget {
     required this.color,
     required this.onPressed,
   });
-
   final String label;
   final IconData icon;
   final Color color;
   final VoidCallback? onPressed;
-
   @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onPressed,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: color),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(
-                color: color,
-                fontSize: 9.5,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ],
-        ),
+  Widget build(BuildContext context) => TextButton.icon(
+    onPressed: onPressed,
+    icon: Icon(icon, size: 17),
+    label: Text(label),
+    style: TextButton.styleFrom(
+      foregroundColor: color,
+      minimumSize: const Size(0, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      textStyle: const TextStyle(
+        fontFamily: 'Roboto',
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _EmptyActivePolicies extends StatelessWidget {

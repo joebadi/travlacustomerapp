@@ -41,8 +41,9 @@ class VehicleClaimsSection extends ConsumerWidget {
               'Claims',
               style: TextStyle(
                 color: AppColors.ink,
-                fontSize: 16,
-                fontWeight: FontWeight.w900,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -.4,
               ),
             ),
             const SizedBox(width: 8),
@@ -66,11 +67,14 @@ class VehicleClaimsSection extends ConsumerWidget {
             TextButton.icon(
               onPressed: () =>
                   context.push('/more/claims/new?vehicle=$vehicleId'),
-              style: TextButton.styleFrom(foregroundColor: AppColors.orange),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.forest700,
+                minimumSize: const Size(0, 44),
+              ),
               icon: const Icon(Icons.add_rounded, size: 18),
               label: const Text(
                 'File a claim',
-                style: TextStyle(fontWeight: FontWeight.w900),
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
               ),
             ),
           ],
@@ -91,8 +95,8 @@ class VehicleClaimsSection extends ConsumerWidget {
           )
         else if (list.isEmpty)
           const _Message(
-            'No claims on this vehicle. If it\'s in an accident, stolen or '
-            'damaged, file a claim here.',
+            'If your vehicle is damaged, stolen or involved in an incident, start your claim here.',
+            title: 'No claims yet',
           )
         else ...[
           for (final claim in open) ClaimCard(claim: claim, showVehicle: false),
@@ -110,32 +114,64 @@ class VehicleClaimsSection extends ConsumerWidget {
 }
 
 class _Message extends StatelessWidget {
-  const _Message(this.text, {this.action});
+  const _Message(this.text, {this.action, this.title});
 
   final String text;
+  final String? title;
   final Widget? action;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: AppColors.white,
-        borderRadius: BorderRadius.circular(15),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: AppColors.border),
       ),
-      child: Column(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            text,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: AppColors.muted,
-              fontSize: 12,
-              height: 1.4,
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppColors.forest50,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Icon(
+              Icons.assignment_outlined,
+              color: AppColors.forest700,
+              size: 22,
             ),
           ),
-          ?action,
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (title != null) ...[
+                  Text(
+                    title!,
+                    style: const TextStyle(
+                      color: AppColors.ink,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ],
+                Text(
+                  text,
+                  style: const TextStyle(
+                    color: AppColors.muted,
+                    fontSize: 12,
+                    height: 1.6,
+                  ),
+                ),
+                ?action,
+              ],
+            ),
+          ),
         ],
       ),
     );

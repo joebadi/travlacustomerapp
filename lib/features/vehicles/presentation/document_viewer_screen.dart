@@ -1,28 +1,28 @@
-import 'dart:typed_data';
-
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:travla_customer_app/app/theme/app_colors.dart';
-import 'package:travla_customer_app/core/auth/auth_controller.dart';
+import 'package:travla_customer_app/features/vehicles/data/document_file_repository.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// Views a vehicle/policy document INSIDE the app — a native PDF reader
 /// (pinch-zoom, page count) for PDFs and a pinch-zoom image viewer for
 /// photos — instead of handing off to the device's browser. The URL is a
-/// short-lived Laravel signed URL, so it needs no auth header to fetch.
+/// signed or authenticated URL; the loader chooses the correct download path.
 class DocumentViewerScreen extends ConsumerStatefulWidget {
   const DocumentViewerScreen({
     super.key,
     required this.url,
     required this.title,
     this.mimeType,
+    this.refreshSource,
   });
 
   final String url;
   final String title;
   final String? mimeType;
+  final Future<DocumentFileSource?> Function()? refreshSource;
 
   @override
   ConsumerState<DocumentViewerScreen> createState() =>
@@ -31,65 +31,101 @@ class DocumentViewerScreen extends ConsumerStatefulWidget {
 
 class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
   PdfControllerPinch? _pdfController;
+  DocumentFile? _file;
+  late DocumentFileSource _source;
+  CancelToken? _cancel;
+  int _generation = 0;
   bool _loading = true;
   String? _error;
-
-  bool get _isPdf {
-    final mime = widget.mimeType?.toLowerCase() ?? '';
-    if (mime.contains('pdf')) return true;
-    if (mime.startsWith('image/')) return false;
-    return widget.url.toLowerCase().contains('.pdf');
-  }
-
-  bool get _isImage {
-    final mime = widget.mimeType?.toLowerCase() ?? '';
-    if (mime.startsWith('image/')) return true;
-    if (_isPdf) return false;
-    final lower = widget.url.toLowerCase();
-    return lower.contains('.jpg') ||
-        lower.contains('.jpeg') ||
-        lower.contains('.png');
-  }
 
   @override
   void initState() {
     super.initState();
-    if (_isPdf) {
-      _loadPdf();
-    } else {
-      // Images load through the network Image widget itself.
-      _loading = false;
+    _source = DocumentFileSource(url: widget.url, mimeType: widget.mimeType);
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant DocumentViewerScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url || oldWidget.mimeType != widget.mimeType) {
+      _source = DocumentFileSource(url: widget.url, mimeType: widget.mimeType);
+      _load();
     }
   }
 
   @override
   void dispose() {
+    _generation++;
+    _cancel?.cancel();
     _pdfController?.dispose();
     super.dispose();
   }
 
-  Future<void> _loadPdf() async {
+  Future<void> _load({bool refresh = false}) async {
+    final generation = ++_generation;
+    _cancel?.cancel();
+    final cancel = _cancel = CancelToken();
+    final repository = ref.read(documentFileRepositoryProvider);
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final response = await ref.read(apiClientProvider).dio.get<List<int>>(
-        widget.url,
-        options: Options(responseType: ResponseType.bytes),
-      );
-      final bytes = Uint8List.fromList(response.data ?? const []);
-      if (!mounted) return;
+      var source = _source;
+      if (refresh && widget.refreshSource != null) {
+        source = await widget.refreshSource!() ?? source;
+      }
+      if (!mounted || generation != _generation) return;
+      DocumentFile file;
+      try {
+        file = await repository.load(source, cancelToken: cancel);
+      } on DioException catch (error) {
+        // A signed certificate link can expire while the policy list is open.
+        final status = error.response?.statusCode;
+        if (!refresh &&
+            widget.refreshSource != null &&
+            (status == 401 || status == 403)) {
+          source = await widget.refreshSource!() ?? source;
+          if (!mounted || generation != _generation) return;
+          file = await repository.load(source, cancelToken: cancel);
+        } else {
+          rethrow;
+        }
+      }
+      if (!mounted || generation != _generation) return;
+      PdfControllerPinch? controller;
+      if (file.kind == DocumentFileKind.pdf) {
+        final document = await PdfDocument.openData(file.bytes);
+        if (!mounted || generation != _generation) {
+          await document.close();
+          return;
+        }
+        controller = PdfControllerPinch(document: Future.value(document));
+      }
+      final previous = _pdfController;
       setState(() {
-        _pdfController = PdfControllerPinch(
-          document: PdfDocument.openData(bytes),
-        );
+        _source = source;
+        _file = file;
+        _pdfController = controller;
         _loading = false;
       });
-    } catch (_) {
-      if (mounted) {
+      previous?.dispose();
+    } on DioException catch (error) {
+      if (CancelToken.isCancel(error)) return;
+      if (mounted && generation == _generation) {
+        final status = error.response?.statusCode;
         setState(() {
-          _error = 'This document could not be loaded.';
+          _error = status == 401 || status == 403
+              ? 'This document link has expired or access is unavailable. Try again to refresh it.'
+              : 'This document could not be downloaded. Check your connection and try again.';
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted && generation == _generation) {
+        setState(() {
+          _error = 'This document could not be opened. Please try again.';
           _loading = false;
         });
       }
@@ -97,7 +133,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
   }
 
   Future<void> _openExternally() async {
-    final uri = Uri.tryParse(widget.url);
+    final uri = Uri.tryParse(_source.url);
     if (uri == null) return;
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
@@ -109,11 +145,7 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
       appBar: AppBar(
         backgroundColor: AppColors.forest950,
         foregroundColor: Colors.white,
-        title: Text(
-          widget.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
             tooltip: 'Open externally',
@@ -133,9 +165,9 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
       );
     }
     if (_error != null) {
-      return _ErrorState(message: _error!, onRetry: _isPdf ? _loadPdf : null);
+      return _ErrorState(message: _error!, onRetry: () => _load(refresh: true));
     }
-    if (_isPdf && _pdfController != null) {
+    if (_file?.kind == DocumentFileKind.pdf && _pdfController != null) {
       return Stack(
         children: [
           PdfViewPinch(controller: _pdfController!),
@@ -148,22 +180,21 @@ class _DocumentViewerScreenState extends ConsumerState<DocumentViewerScreen> {
         ],
       );
     }
-    if (_isImage) {
+    if (_file?.kind == DocumentFileKind.image) {
       return PhotoView(
-        imageProvider: NetworkImage(widget.url),
+        imageProvider: MemoryImage(_file!.bytes),
         backgroundDecoration: const BoxDecoration(color: Colors.black),
-        loadingBuilder: (context, event) => const Center(
-          child: CircularProgressIndicator(color: Colors.white),
-        ),
+        loadingBuilder: (context, event) =>
+            const Center(child: CircularProgressIndicator(color: Colors.white)),
         errorBuilder: (context, error, stackTrace) => _ErrorState(
           message: 'This image could not be loaded.',
-          onRetry: null,
+          onRetry: () => _load(refresh: true),
         ),
       );
     }
     return _ErrorState(
       message: "This file's format can't be previewed in the app.",
-      onRetry: null,
+      onRetry: () => _load(refresh: true),
     );
   }
 }
