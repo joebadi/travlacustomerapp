@@ -165,10 +165,6 @@ class _VehicleInsuranceTabState extends ConsumerState<VehicleInsuranceTab> {
             .toList(growable: false)
           ..sort(_expiredSort);
 
-    // Any live (non-pending) cover means an expired policy can no longer be
-    // renewed — the user already has current insurance in force.
-    final hasActiveCover = active.any((policy) => !policy.isPending);
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -206,7 +202,12 @@ class _VehicleInsuranceTabState extends ConsumerState<VehicleInsuranceTab> {
           const SizedBox(height: 12),
           for (var i = 0; i < expired.length; i++) ...[
             if (i > 0) const SizedBox(height: 14),
-            _policyCard(expired[i], allowRenew: !hasActiveCover),
+            // Live cover of the same type supersedes an expired policy;
+            // live cover of another type doesn't.
+            _policyCard(
+              expired[i],
+              allowRenew: !expiredRenewalSuperseded(expired[i], data.policies),
+            ),
           ],
         ] else if (expired.isEmpty) ...[
           const SizedBox(height: 10),

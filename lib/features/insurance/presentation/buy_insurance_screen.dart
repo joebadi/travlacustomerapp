@@ -129,6 +129,16 @@ class _BuyInsuranceScreenState extends ConsumerState<BuyInsuranceScreen> {
   Widget build(BuildContext context) {
     final automatedAsync = ref.watch(insuranceAutomatedProvider);
     final cities = ref.watch(renewalServiceCitiesProvider);
+    // Only cover of the SAME type blocks a purchase — the backend enforces it
+    // too; this just greys out the types the vehicle already holds.
+    final blocked = blockedCoverTypes(
+      ref
+              .watch(vehicleInsuranceProvider(widget.vehicleId))
+              .asData
+              ?.value
+              .policies ??
+          const [],
+    );
 
     return Scaffold(
       backgroundColor: AppColors.canvas,
@@ -165,15 +175,20 @@ class _BuyInsuranceScreenState extends ConsumerState<BuyInsuranceScreen> {
               title: 'Choose your cover',
               child: Column(
                 children: coverageTypeOptions.map((o) {
-                  final selected = _coverage == o.value;
+                  final blockedReason = blocked[o.value];
+                  final selected =
+                      _coverage == o.value && blockedReason == null;
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: InkWell(
+                      key: ValueKey('coverage-${o.value}'),
                       borderRadius: BorderRadius.circular(12),
-                      onTap: () {
-                        setState(() => _coverage = o.value);
-                        _refreshQuote(automated);
-                      },
+                      onTap: blockedReason != null
+                          ? null
+                          : () {
+                              setState(() => _coverage = o.value);
+                              _refreshQuote(automated);
+                            },
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
@@ -194,7 +209,9 @@ class _BuyInsuranceScreenState extends ConsumerState<BuyInsuranceScreen> {
                         child: Row(
                           children: [
                             Icon(
-                              selected
+                              blockedReason != null
+                                  ? Icons.check_circle_outline_rounded
+                                  : selected
                                   ? Icons.radio_button_checked_rounded
                                   : Icons.radio_button_off_rounded,
                               color: selected
@@ -203,14 +220,31 @@ class _BuyInsuranceScreenState extends ConsumerState<BuyInsuranceScreen> {
                               size: 20,
                             ),
                             const SizedBox(width: 11),
-                            Text(
-                              o.label,
-                              style: TextStyle(
-                                color: AppColors.ink,
-                                fontWeight: selected
-                                    ? FontWeight.w800
-                                    : FontWeight.w600,
-                                fontSize: 14,
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    o.label,
+                                    style: TextStyle(
+                                      color: blockedReason != null
+                                          ? AppColors.muted
+                                          : AppColors.ink,
+                                      fontWeight: selected
+                                          ? FontWeight.w800
+                                          : FontWeight.w600,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                  if (blockedReason != null)
+                                    Text(
+                                      blockedReason,
+                                      style: const TextStyle(
+                                        color: AppColors.muted,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                           ],

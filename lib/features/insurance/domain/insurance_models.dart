@@ -6,6 +6,39 @@ const coverageTypeOptions = <({String value, String label})>[
   (value: 'COMPREHENSIVE', label: 'Comprehensive'),
 ];
 
+/// Why each cover type can't be bought right now, keyed by type. Mirrors the
+/// backend `Vehicle::coverPurchaseBlock`: only live or in-progress cover of the
+/// SAME type blocks a new policy, so Third-Party and Comprehensive can sit side
+/// by side. Types missing from the map are free to buy.
+Map<String, String> blockedCoverTypes(Iterable<InsurancePolicy> policies) {
+  final blocked = <String, String>{};
+  for (final policy in policies) {
+    final type = policy.coverageType;
+    if (type == null || policy.status == 'CANCELLED') continue;
+    if (policy.isPending) {
+      blocked.putIfAbsent(type, () => 'Already being arranged');
+    } else if (!policy.isExpired) {
+      blocked[type] = 'You already have this cover';
+    }
+  }
+  return blocked;
+}
+
+/// Whether an expired policy is still worth renewing: not when the vehicle has
+/// since taken out live cover of the same type (other types don't matter).
+bool expiredRenewalSuperseded(
+  InsurancePolicy policy,
+  Iterable<InsurancePolicy> policies,
+) =>
+    policy.isExpired &&
+    policies.any(
+      (other) =>
+          other.id != policy.id &&
+          !other.isPending &&
+          other.isActive &&
+          other.coverageType == policy.coverageType,
+    );
+
 class InsuranceCompany {
   const InsuranceCompany({
     required this.id,

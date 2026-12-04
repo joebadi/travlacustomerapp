@@ -499,20 +499,18 @@ class _NewRenewalScreenState extends ConsumerState<NewRenewalScreen> {
     return automated != true;
   }
 
-  /// A vehicle has live cover when any non-pending policy is active and unexpired.
-  /// In that case an *expired* policy is no longer offered for renewal.
-  static bool _hasActiveCover(List<InsurancePolicy> policies) =>
-      policies.any((p) => !p.isPending && p.status == 'ACTIVE' && !p.isExpired);
-
-  static bool _isRenewable(InsurancePolicy policy, bool hasActiveCover) =>
-      policy.canRenew && !(policy.isExpired && hasActiveCover);
+  /// An *expired* policy is no longer offered for renewal once the vehicle
+  /// holds live cover of the same type (other types don't count).
+  static bool _isRenewable(
+    InsurancePolicy policy,
+    List<InsurancePolicy> policies,
+  ) => policy.canRenew && !expiredRenewalSuperseded(policy, policies);
 
   List<InsurancePolicy> _renewablePolicies() {
     final data = ref.watch(vehicleInsuranceProvider(_vehicleId)).asData?.value;
     if (data == null) return const [];
-    final hasActive = _hasActiveCover(data.policies);
     return data.policies
-        .where((policy) => _isRenewable(policy, hasActive))
+        .where((policy) => _isRenewable(policy, data.policies))
         .toList(growable: false);
   }
 
@@ -524,9 +522,8 @@ class _NewRenewalScreenState extends ConsumerState<NewRenewalScreen> {
     if (automated == true) return const [];
     final data = ref.read(vehicleInsuranceProvider(_vehicleId)).asData?.value;
     final policies = data?.policies ?? const <InsurancePolicy>[];
-    final hasActive = _hasActiveCover(policies);
     final renewable = policies
-        .where((p) => _isRenewable(p, hasActive))
+        .where((p) => _isRenewable(p, policies))
         .map((p) => p.id)
         .toSet();
     return _selectedInsurancePolicies
