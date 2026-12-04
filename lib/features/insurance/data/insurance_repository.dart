@@ -43,6 +43,29 @@ class InsuranceRepository {
   Future<VehicleInsurance> verify(String vehicleId) =>
       _verification('/vehicles/$vehicleId/insurance-verification', post: true);
 
+  /// Live insurance lookup without adding someone else's vehicle to a garage.
+  /// The server exposes this arbitrary-plate entry point under claims; keep it
+  /// in the shared insurance integration alongside saved-vehicle verification.
+  Future<PlateInsuranceVerification> verifyPlate(String plate) async {
+    final normalized = plate.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    if (normalized.isEmpty) {
+      throw const ApiFailure('Enter a plate number to check.');
+    }
+    try {
+      final response = await _apiClient.dio.post<Map<String, dynamic>>(
+        '/claims/plate-check',
+        data: {'plate': normalized},
+        options: Options(headers: const {'Cache-Control': 'no-cache'}),
+      );
+      return PlateInsuranceVerification.fromJson(
+        _dataMap(response.data),
+        requestedPlate: normalized,
+      );
+    } on DioException catch (exception) {
+      throw ApiFailure.fromDio(exception);
+    }
+  }
+
   Future<VehicleInsurance> _verification(
     String path, {
     required bool post,

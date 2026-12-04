@@ -376,13 +376,15 @@ class _ExpiredHeader extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(
           children: [
-            const Text(
-              'Expired Policies',
-              style: TextStyle(
-                color: AppColors.ink,
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -.4,
+            const Flexible(
+              child: Text(
+                'Expired Policies',
+                style: TextStyle(
+                  color: AppColors.ink,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -.4,
+                ),
               ),
             ),
             const SizedBox(width: 8),

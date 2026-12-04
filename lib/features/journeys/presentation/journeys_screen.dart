@@ -11,6 +11,8 @@ import 'package:travla_customer_app/features/journeys/presentation/journey_vecto
 import 'package:travla_customer_app/core/network/api_failure.dart';
 import 'package:travla_customer_app/features/journeys/data/journey_repository.dart';
 import 'package:travla_customer_app/features/journeys/domain/journey_models.dart';
+import 'package:travla_customer_app/features/journeys/domain/journey_labels.dart';
+import 'package:travla_customer_app/features/journeys/presentation/journey_history_list.dart';
 import 'package:travla_customer_app/features/journeys/presentation/record_journey_screen.dart';
 import 'package:travla_customer_app/features/vehicles/data/garage_repository.dart';
 
@@ -38,8 +40,8 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
   bool _openedSavedJourneys = false;
 
   /// Bottom edge for the start / saved-journeys overlays: just above the
-  /// action buttons (18 + 3 × 54 + 2 × 10) with a small gap.
-  static const double _overlayBottom = 18 + 3 * 54 + 2 * 10 + 14;
+  /// action buttons (18 + 2 × 54 + 10) with a small gap.
+  static const double _overlayBottom = 18 + 2 * 54 + 10 + 14;
 
   /// Room left between the status bar and [_overlayBottom].
   double _overlayMaxHeight(BuildContext context) {
@@ -402,16 +404,6 @@ class _JourneysScreenState extends ConsumerState<JourneysScreen>
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     _MapActionButton(
-                      label: 'My Reports',
-                      icon: Icons.add_alert_outlined,
-                      active: false,
-                      onTap: () {
-                        _closeOverlays();
-                        context.push('/journeys/reports');
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    _MapActionButton(
                       label: 'My Journeys',
                       icon: Icons.route_rounded,
                       active: _showJourneys,
@@ -735,10 +727,7 @@ class _StartJourneyOverlayState extends ConsumerState<_StartJourneyOverlay> {
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
-    _titleController = TextEditingController(
-      text: 'Journey ${now.day}/${now.month}',
-    );
+    _titleController = TextEditingController(text: newJourneyTitle());
   }
 
   @override
@@ -1107,19 +1096,7 @@ class _SavedJourneysOverlay extends StatelessWidget {
                     ),
                     data: (items) => items.isEmpty
                         ? _OverlayEmpty(onStart: onStart)
-                        : ListView.separated(
-                            shrinkWrap: true,
-                            padding: EdgeInsets.zero,
-                            physics: const BouncingScrollPhysics(),
-                            itemCount: items.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 8),
-                            itemBuilder: (context, index) =>
-                                _JourneyOverlayTile(
-                                  journey: items[index],
-                                  onTap: () => onOpen(items[index]),
-                                ),
-                          ),
+                        : JourneyHistoryList(journeys: items, onOpen: onOpen),
                   ),
                 ),
               ],
@@ -1127,111 +1104,6 @@ class _SavedJourneysOverlay extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _JourneyOverlayTile extends StatelessWidget {
-  const _JourneyOverlayTile({required this.journey, required this.onTap});
-  final Journey journey;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white.withValues(alpha: .075),
-      borderRadius: BorderRadius.circular(17),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(17),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(12, 11, 10, 11),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(17),
-            border: Border.all(color: Colors.white.withValues(alpha: .1)),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: AppColors.orange.withValues(alpha: .14),
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: const Icon(
-                  Icons.near_me_rounded,
-                  color: AppColors.orange,
-                  size: 21,
-                ),
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      journey.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    Wrap(
-                      spacing: 9,
-                      runSpacing: 4,
-                      children: [
-                        _miniStat(
-                          Icons.straighten_rounded,
-                          '${journey.distanceKm.toStringAsFixed(1)} km',
-                        ),
-                        _miniStat(Icons.timer_outlined, journey.durationLabel),
-                        if (_formatDate(
-                          journey.recordedAt ?? journey.createdAt,
-                        ).isNotEmpty)
-                          _miniStat(
-                            Icons.calendar_today_outlined,
-                            _formatDate(
-                              journey.recordedAt ?? journey.createdAt,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              const Icon(
-                Icons.arrow_forward_ios_rounded,
-                color: Color(0xFF6DE4B0),
-                size: 15,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _miniStat(IconData icon, String text) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 12, color: const Color(0xFF8EAAA0)),
-        const SizedBox(width: 4),
-        Text(
-          text,
-          style: const TextStyle(
-            color: Color(0xFFC6D7D0),
-            fontSize: 10.5,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      ],
     );
   }
 }
@@ -1306,25 +1178,4 @@ class _OverlayEmpty extends StatelessWidget {
       ),
     );
   }
-}
-
-String _formatDate(String? iso) {
-  if (iso == null || iso.isEmpty) return '';
-  final value = DateTime.tryParse(iso);
-  if (value == null) return '';
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  return '${value.day} ${months[value.month - 1]}';
 }

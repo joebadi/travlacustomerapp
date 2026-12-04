@@ -17,6 +17,7 @@ import 'package:travla_customer_app/core/network/api_failure.dart';
 import 'package:travla_customer_app/features/journeys/data/journey_record_task_handler.dart';
 import 'package:travla_customer_app/features/journeys/data/journey_repository.dart';
 import 'package:travla_customer_app/features/journeys/domain/journey_models.dart';
+import 'package:travla_customer_app/features/journeys/domain/journey_labels.dart';
 import 'package:travla_customer_app/features/journeys/presentation/drop_road_tag_sheet.dart';
 import 'package:travla_customer_app/features/journeys/presentation/finish_journey_sheet.dart';
 import 'package:travla_customer_app/features/journeys/presentation/journey_map_style.dart';
@@ -127,11 +128,10 @@ class _RecordJourneyScreenState extends ConsumerState<RecordJourneyScreen>
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
     _titleCtrl = TextEditingController(
       text: widget.initialTitle?.trim().isNotEmpty == true
           ? widget.initialTitle!.trim()
-          : 'Journey ${now.day}/${now.month}',
+          : newJourneyTitle(),
     );
     _mode =
         transportModeOptions.any((option) => option.value == widget.initialMode)

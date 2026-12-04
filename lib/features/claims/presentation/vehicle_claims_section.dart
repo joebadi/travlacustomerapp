@@ -35,35 +35,46 @@ class VehicleClaimsSection extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 4,
           children: [
-            const Text(
-              'Claims',
-              style: TextStyle(
-                color: AppColors.ink,
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -.4,
-              ),
-            ),
-            const SizedBox(width: 8),
-            if (claims.hasValue)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: AppColors.forest50,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '${list.length}',
-                  style: const TextStyle(
-                    color: AppColors.forest700,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 12,
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Claims',
+                  style: TextStyle(
+                    color: AppColors.ink,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -.4,
                   ),
                 ),
-              ),
-            const Spacer(),
+                const SizedBox(width: 8),
+                if (claims.hasValue)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.forest50,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${list.length}',
+                      style: const TextStyle(
+                        color: AppColors.forest700,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
             TextButton.icon(
               onPressed: () =>
                   context.push('/more/claims/new?vehicle=$vehicleId'),
