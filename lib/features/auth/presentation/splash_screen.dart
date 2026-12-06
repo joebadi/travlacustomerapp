@@ -74,7 +74,6 @@ class _SplashScreenState extends State<SplashScreen>
                     ),
                   ),
                 ),
-                const CustomPaint(painter: _SplashRoadPainter()),
                 Positioned(
                   top: -165,
                   right: -135,
@@ -117,23 +116,7 @@ class _SplashScreenState extends State<SplashScreen>
                             opacity: _wordmarkFade,
                             child: SlideTransition(
                               position: _wordmarkSlide,
-                              child: const Column(
-                                children: [
-                                  TravlaLogo(onDark: true, width: 205),
-                                  SizedBox(height: 17),
-                                  _BrandRule(),
-                                  SizedBox(height: 15),
-                                  Text(
-                                    'YOUR VEHICLE. ONE ACCOUNT.',
-                                    style: TextStyle(
-                                      color: Color(0xFF9AB9AD),
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 1.8,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                              child: const TravlaLogo(onDark: true, width: 205),
                             ),
                           ),
                         ],
@@ -151,7 +134,7 @@ class _SplashScreenState extends State<SplashScreen>
                   ),
                   const SizedBox(height: 14),
                   const Text(
-                    'Preparing your Travla workspace',
+                    'Powered by Nicheworks',
                     style: TextStyle(
                       color: Color(0xFF86A99C),
                       fontSize: 9,
@@ -166,85 +149,6 @@ class _SplashScreenState extends State<SplashScreen>
       ),
     );
   }
-}
-
-class _BrandRule extends StatelessWidget {
-  const _BrandRule();
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(width: 28, height: 1, color: const Color(0xFF5B8274)),
-        const SizedBox(width: 8),
-        Container(
-          width: 7,
-          height: 7,
-          decoration: const BoxDecoration(
-            color: AppColors.orange,
-            shape: BoxShape.circle,
-          ),
-        ),
-        const SizedBox(width: 8),
-        Container(width: 28, height: 1, color: const Color(0xFF5B8274)),
-      ],
-    );
-  }
-}
-
-class _SplashRoadPainter extends CustomPainter {
-  const _SplashRoadPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final edgePaint = Paint()
-      ..color = Colors.white.withValues(alpha: .035)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    final lanePaint = Paint()
-      ..color = AppColors.orange.withValues(alpha: .045)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.1;
-
-    final leftEdge = Path()
-      ..moveTo(-size.width * .18, size.height)
-      ..cubicTo(
-        size.width * .24,
-        size.height * .78,
-        size.width * .33,
-        size.height * .51,
-        size.width * .44,
-        -20,
-      );
-    final rightEdge = Path()
-      ..moveTo(size.width * 1.18, size.height)
-      ..cubicTo(
-        size.width * .76,
-        size.height * .78,
-        size.width * .67,
-        size.height * .51,
-        size.width * .56,
-        -20,
-      );
-    final lane = Path()
-      ..moveTo(size.width * .5, size.height * 1.04)
-      ..cubicTo(
-        size.width * .5,
-        size.height * .72,
-        size.width * .5,
-        size.height * .4,
-        size.width * .5,
-        -20,
-      );
-
-    canvas.drawPath(leftEdge, edgePaint);
-    canvas.drawPath(rightEdge, edgePaint);
-    canvas.drawPath(lane, lanePaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _SplashRoadPainter oldDelegate) => false;
 }
 
 class _GlowCircle extends StatelessWidget {

@@ -28,7 +28,7 @@ void main() {
     });
     expect(splashFadesTheMark, isFalse);
     expect(find.byType(TravlaLogo), findsOneWidget);
-    expect(find.text('YOUR VEHICLE. ONE ACCOUNT.'), findsOneWidget);
+    expect(find.text('YOUR VEHICLE. ONE ACCOUNT.'), findsNothing);
     expect(find.byIcon(Icons.alt_route_rounded), findsNothing);
 
     await tester.pump(const Duration(milliseconds: 1200));
